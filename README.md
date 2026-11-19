@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/janusgate-banner.png" alt="JanusGate - Cloud-Native API Gateway" width="100%" />
+</p>
+
 # JanusGate
 
 ![Go Version](https://img.shields.io/badge/Go-1.22+-00ADD8?style=flat&logo=go)
