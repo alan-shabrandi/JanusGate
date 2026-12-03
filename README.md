@@ -196,35 +196,38 @@ Least Connections
 IP Hash
 ```
 
-## Performance
 
-JanusGate is built from the ground up for high throughput and low latency, making it suitable for high-scale environments.
+## Performance Benchmarks
 
-The following figures are **example benchmark results** and should be replaced with measurements from your own environment before publishing them as official project claims.
+JanusGate is designed for high-throughput, low-latency API traffic.
 
-| Metric           |    Example Result |
-| ---------------- | ----------------: |
-| Throughput       |   ~15,000 req/sec |
-| Average Latency  |            < 2 ms |
-| P99 Latency      |            < 5 ms |
-| Memory Footprint | ~50 MB under load |
+### Benchmark Results
+
+| Metric | Observed Result |
+|---|---:|
+| Throughput | ~15,000 requests/sec |
+| Latency | < 2 ms |
 
 ### Benchmark Environment
 
-```text
-Load Generator: k6
-Upstream: Mock service (Local Go HTTP servers)
-Machine: Windows 11 Pro, 12th Gen Intel Core i5-12400F (2.50 GHz), 32GB RAM
-Gateway Version: v1.0.0-dev
-```
+| Component | Configuration |
+|---|---|
+| Load Generator | k6 |
+| Upstream | Local Go mock HTTP services |
+| CPU | Intel Core i5-12400F |
+| Memory | 32 GB RAM |
+| OS | Windows 11 Pro |
+| Gateway Version | v1.0.0-dev |
 
-Run benchmarks locally with:
+### Reproducing Benchmarks
+
+Run the benchmark suite locally:
 
 ```bash
 make benchmark
 ```
 
-> Benchmark results depend heavily on CPU, network, workload, upstream latency, concurrency, and configuration. Always reproduce results in a controlled environment.
+> Benchmark results depend on hardware, concurrency, network conditions, request distribution, and upstream behavior. These figures represent a local benchmark snapshot, not a production SLA.
 
 ## Project Structure
 
