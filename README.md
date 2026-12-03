@@ -1,18 +1,59 @@
+
+<h1 align="center">JanusGate</h1>
+
 <p align="center">
-  <img src="assets/janusgate-banner.png" alt="JanusGate - Cloud-Native API Gateway" width="100%" />
+  <strong>
+    High-Performance Cloud-Native API Gateway & Reverse Proxy
+  </strong>
 </p>
 
-# JanusGate
+<p align="center">
+  A lightweight, stateless API gateway built with Go.
+  Designed for scalable microservices, secure traffic management,
+  and resilient distributed systems.
+</p>
 
-![Go Version](https://img.shields.io/badge/Go-1.22+-00ADD8?style=flat&logo=go)
-![License](https://img.shields.io/badge/License-MIT-blue.svg)
-![Coverage](https://img.shields.io/badge/Coverage->85%25-brightgreen.svg)
-![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat&logo=docker)
-![CI/CD](https://github.com/alan-shabrandi/JanusGate/actions/workflows/ci.yml/badge.svg)
+<p align="center">
+  <img src="https://img.shields.io/badge/Go-1.22%2B-00ADD8?style=flat-square&logo=go" alt="Go 1.22+"/>
+  <img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker" alt="Docker"/>
+  <img src="https://img.shields.io/badge/Redis-Backed-DC382D?style=flat-square&logo=redis" alt="Redis"/>
+  <img src="https://img.shields.io/github/stars/alan-shabrandi/JanusGate?style=flat-square&label=Stars" alt="GitHub Stars"/>
+  <img src="https://img.shields.io/github/forks/alan-shabrandi/JanusGate?style=flat-square&label=Forks" alt="GitHub Forks"/>
+</p>
 
-> High-performance, cloud-native API gateway and reverse proxy written in Go.
+<p align="center">
+  <a href="#features">Features</a> •
+  <a href="#architecture">Architecture</a> •
+  <a href="#quick-start">Quick Start</a> •
+  <a href="#performance-benchmarks">Benchmarks</a> •
+  <a href="#kubernetes-deployment">Kubernetes</a>
+</p>
 
-JanusGate is a lightweight, distributed API gateway and reverse proxy written in Go. It sits in front of microservices and handles routing, security, traffic control, resilience, and observability.
+---
+
+## Table of Contents
+
+- [Features](#features)
+- [Architecture](#architecture)
+  - [Architecture Highlights](#architecture-highlights)
+  - [Request Lifecycle](#request-lifecycle)
+- [Quick Start](#quick-start)
+- [Local Endpoints](#local-endpoints)
+- [Configuration](#configuration)
+- [Performance Benchmarks](#performance-benchmarks)
+- [Project Structure](#project-structure)
+- [Development](#development)
+- [Testing](#testing)
+- [Observability](#observability)
+- [Resilience](#resilience)
+- [Security](#security)
+- [Docker](#docker)
+- [Kubernetes Deployment](#kubernetes-deployment)
+- [CI/CD Pipeline](#cicd-pipeline)
+- [Contributing](#contributing)
+- [Roadmap](#roadmap)
+
+---
 
 ## Features
 
