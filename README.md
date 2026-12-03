@@ -26,53 +26,52 @@ JanusGate is a lightweight, distributed API gateway and reverse proxy written in
 | **Observability**      | Prometheus metrics and OpenTelemetry distributed tracing                                        |
 | **Cloud Native**       | Stateless gateway architecture, container-friendly deployment, horizontal scalability           |
 
+
 ## Architecture
 
+JanusGate follows a modular gateway architecture that centralizes authentication, traffic control, routing, resilience, and observability.
+
 ```mermaid
-graph TD
-    %% Client & External Traffic
-    Client[External Client / User] -->|HTTP/HTTPS Request| Gateway[JanusGate Entry point: 8080]
+flowchart LR
+    Client["External Client"] -->|"HTTP / HTTPS"| Entry["JanusGate :8080"]
 
-    subgraph JanusGate ["JanusGate API Gateway Subsystem"]
-        Gateway --> MW_Recovery[1. Recovery Middleware]
-        MW_Recovery --> MW_Logging[2. Structured Logger / slog]
-        MW_Logging --> MW_Trace[3. OpenTelemetry / Jaeger Tracer]
+    subgraph Gateway["JanusGate Gateway"]
+        direction TB
 
-        %% Rate Limiting Branch
-        MW_Trace --> MW_RateLimit{4. Redis Rate Limiter}
-        MW_RateLimit -->|Limit Exceeded 429| Client
-        MW_RateLimit -->|Pass| MW_Auth
+        Entry --> Recovery["Recovery Middleware"]
+        Recovery --> Logging["Structured Logging"]
+        Logging --> Tracing["OpenTelemetry Tracing"]
+        Tracing --> RateLimit{"Redis Token Bucket"}
 
-        %% Authentication Branch
-        MW_Auth{5. JWT Auth Middleware}
-        MW_Auth -->|Invalid / Expired 401| Client
-        MW_Auth -->|Authorized| Router[6. Dynamic Router & Reverse Proxy]
+        RateLimit -->|"429"| Reject["HTTP 429"]
+        RateLimit -->|"Allowed"| JWT{"JWT Validation"}
+
+        JWT -->|"401"| Unauthorized["HTTP 401"]
+        JWT -->|"Authorized"| Router["Dynamic Router / Reverse Proxy"]
+
+        Router --> LB["Load Balancer"]
+        LB --> Resilience["Circuit Breaker / Retries"]
     end
 
-    subgraph Infrastructure ["Infrastructure & Storage"]
-        Redis[(Redis Cache / Rate Limit Storage :6379)]
-        Prometheus[Prometheus Metrics :9090]
-        Jaeger[Jaeger Tracing OTLP :4317]
-        Grafana[Grafana Dashboard :3000]
-    end
+    Resilience --> AuthService["Auth Service"]
+    Resilience --> UserService["User Service"]
+    Resilience --> OrderService["Order Service"]
 
-    subgraph Upstream ["Upstream Microservices Network"]
-        AuthSvc[Auth Service]
-        UserSvc[User Service]
-        OrderSvc[Order Service]
-    end
+    RateLimit <-->|"Counters / TTL"| Redis[("Redis")]
 
-    %% Internal Connections & Data Flow
-    MW_RateLimit <-->|INCR & EXPIRE| Redis
-    JanusGate -.->|Scrape /metrics| Prometheus
-    JanusGate -.->|Export Spans| Jaeger
-    Prometheus -.->|Data Source| Grafana
+    Entry -.->|"/metrics"| Prometheus["Prometheus"]
+    Prometheus --> Grafana["Grafana"]
 
-    %% Proxy Forwarding
-    Router -->|Proxy /api/v1/auth| AuthSvc
-    Router -->|Proxy /api/v1/users| UserSvc
-    Router -->|Proxy /api/v1/orders| OrderSvc
+    Tracing -.->|"OTLP Traces"| Jaeger["Jaeger"]
 ```
+
+### Architecture Highlights
+
+- **Security:** Centralized JWT authentication and Redis-backed rate limiting.
+- **Routing:** Dynamic routing with multiple load-balancing strategies.
+- **Resilience:** Circuit breakers, retries, and upstream health checks.
+- **Observability:** Prometheus metrics, Grafana dashboards, and OpenTelemetry tracing.
+- **Scalability:** Stateless gateway architecture designed for horizontal scaling.
 
 ### Request Flow
 
