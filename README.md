@@ -1,16 +1,12 @@
-
 <h1 align="center">JanusGate</h1>
 
 <p align="center">
-  <strong>
-    High-Performance Cloud-Native API Gateway & Reverse Proxy
-  </strong>
+  <strong>High-Performance Cloud-Native API Gateway &amp; Reverse Proxy</strong>
 </p>
 
 <p align="center">
-  A lightweight, stateless API gateway built with Go.
-  Designed for scalable microservices, secure traffic management,
-  and resilient distributed systems.
+  A lightweight, stateless API gateway built with Go.<br/>
+  Designed for scalable microservices, secure traffic management, and resilient distributed systems.
 </p>
 
 <p align="center">
@@ -29,6 +25,14 @@
   <a href="#kubernetes-deployment">Kubernetes</a>
 </p>
 
+<p align="center">
+  <img
+    src="assets/janusgate-banner.png"
+    alt="JanusGate - High-Performance Cloud-Native API Gateway and Reverse Proxy Architecture"
+    width="100%"
+  />
+</p>
+
 ---
 
 ## Table of Contents
@@ -40,6 +44,9 @@
 - [Quick Start](#quick-start)
 - [Local Endpoints](#local-endpoints)
 - [Configuration](#configuration)
+  - [Example](#example)
+  - [Load-Balancing Strategies](#load-balancing-strategies)
+  - [Configuration Hot Reload](#configuration-hot-reload)
 - [Performance Benchmarks](#performance-benchmarks)
 - [Project Structure](#project-structure)
 - [Development](#development)
@@ -52,6 +59,9 @@
 - [CI/CD Pipeline](#cicd-pipeline)
 - [Contributing](#contributing)
 - [Roadmap](#roadmap)
+- [Documentation](#documentation)
+- [Author](#author)
+- [License](#license)
 
 ---
 
@@ -67,6 +77,7 @@
 | **Observability**      | Prometheus metrics and OpenTelemetry distributed tracing                                        |
 | **Cloud Native**       | Stateless gateway architecture, container-friendly deployment, horizontal scalability           |
 
+---
 
 ## Architecture
 
@@ -113,7 +124,6 @@ flowchart LR
 - **Resilience:** Circuit breakers, retries, and upstream health checks.
 - **Observability:** Prometheus metrics, Grafana dashboards, and OpenTelemetry tracing.
 - **Scalability:** Stateless gateway architecture designed for horizontal scaling.
-
 
 ### Request Lifecycle
 
@@ -177,11 +187,11 @@ sequenceDiagram
     Note over Gateway,Upstream: OpenTelemetry traces and Prometheus metrics
 ```
 
+---
+
 ## Quick Start
 
 ### Prerequisites
-
-Make sure you have:
 
 - [Docker](https://docs.docker.com/get-docker/)
 - Docker Compose
@@ -220,6 +230,8 @@ docker compose ps
 docker compose down
 ```
 
+---
+
 ## Local Endpoints
 
 | Service      | URL                             | Purpose                         |
@@ -229,7 +241,10 @@ docker compose down
 | Prometheus   | `http://localhost:9090`         | Metrics and monitoring          |
 | Grafana      | `http://localhost:3000`         | Dashboards and visualization    |
 
-> **Note:** Update these ports if your `docker-compose.yaml` exposes different values.
+> [!NOTE]
+> Update these ports if your `docker-compose.yaml` exposes different values.
+
+---
 
 ## Configuration
 
@@ -267,33 +282,53 @@ routes:
     load_balancer: "least_connections"
 ```
 
-### Supported Load-Balancing Strategies
+### Load-Balancing Strategies
+
+| Strategy             | Description                                        |
+| -------------------- | -------------------------------------------------- |
+| Round-Robin          | Distributes requests evenly across upstreams       |
+| Weighted Round-Robin | Distributes requests proportionally to weights     |
+| Least Connections    | Routes to the upstream with the fewest connections |
+| IP Hash              | Routes the same client IP to the same upstream     |
+
+### Configuration Hot Reload
+
+JanusGate watches `config.yaml` and applies changes at runtime.
 
 ```text
-Round-Robin
-Weighted Round-Robin
-Least Connections
-IP Hash
+config.yaml
+    │
+    ▼
+┌────────────────┐
+│ Config Watcher │
+└───────┬────────┘
+        │
+        ▼
+┌────────────────┐
+│ Runtime Config │
+└───────┬────────┘
+        │
+        ▼
+  Active Routes
 ```
+
+Changes to routing and gateway behavior are applied atomically and lock-free in memory using `atomic.Pointer`. This guarantees zero downtime and zero blocking overhead for active requests during a hot reload.
+
+---
 
 ## Performance Benchmarks
 
 JanusGate is designed for high-throughput, low-latency API traffic.
 
-### Performance Results
+| Metric     |                Result |
+| ---------- | --------------------: |
+| Throughput | ~15,000 requests/sec  |
+| Latency    |                < 2 ms |
 
-| Metric | Result |
-|---|---:|
-| Throughput | ~15,000 requests/sec |
-| Latency | < 2 ms |
+> [!IMPORTANT]
+> These results represent observed project benchmark figures. Actual performance depends on hardware, concurrency, request payloads, network conditions, and upstream behavior. These figures should not be interpreted as a production SLA.
 
-These results represent observed project benchmark figures.
-
-Actual performance depends on hardware, concurrency,
-request payloads, network conditions, and upstream behavior.
-
-These figures should not be interpreted as a production SLA.
-
+---
 
 ## Project Structure
 
@@ -319,6 +354,8 @@ These figures should not be interpreted as a production SLA.
 └── README.md                 # Project documentation
 ```
 
+---
+
 ## Development
 
 ### Requirements
@@ -328,23 +365,15 @@ These figures should not be interpreted as a production SLA.
 - Docker Compose
 - `golangci-lint` for linting
 
-### Run tests
+### Common commands
 
 ```bash
-make test
+make test                # Run the test suite
+make lint                # Run the linter
+go run ./cmd/gateway     # Run the gateway locally
 ```
 
-### Run linting
-
-```bash
-make lint
-```
-
-### Run the gateway locally
-
-```bash
-go run ./cmd/gateway
-```
+---
 
 ## Testing
 
@@ -356,18 +385,20 @@ make test
 
 The project currently targets **>85% test coverage**.
 
-To inspect coverage locally:
+Quick coverage summary:
 
 ```bash
 go test ./... -cover
 ```
 
-For more detailed coverage:
+Detailed HTML coverage report:
 
 ```bash
 go test ./... -coverprofile=coverage.out
 go tool cover -html=coverage.out
 ```
+
+---
 
 ## Observability
 
@@ -375,18 +406,14 @@ JanusGate provides native observability integrations.
 
 ### Prometheus
 
-Metrics are exposed through the gateway's metrics endpoint and can be scraped by Prometheus.
+Metrics are exposed through the gateway's metrics endpoint and can be scraped by Prometheus. Typical metrics include:
 
-Typical metrics can include:
-
-```text
-Request count
-Request duration
-HTTP status codes
-Upstream errors
-Rate-limit events
-Circuit-breaker state
-```
+- Request count
+- Request duration
+- HTTP status codes
+- Upstream errors
+- Rate-limit events
+- Circuit-breaker state
 
 ### OpenTelemetry
 
@@ -394,49 +421,51 @@ Distributed tracing can be integrated with OpenTelemetry-compatible collectors a
 
 ```text
 Client
-  │
-  ▼
+   │
+   ▼
 Gateway ───────────────► OTel Collector
-  │                           │
-  ▼                           ▼
+   │                           │
+   ▼                           ▼
 Upstream Services        Trace Backend
 ```
+
+---
 
 ## Resilience
 
 The gateway includes multiple mechanisms for handling unhealthy or overloaded upstream services.
 
-### Circuit Breaker
+| Mechanism       | Description                                                                                                          |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Circuit Breaker | Prevents repeated requests from reaching an unhealthy upstream after configured failure thresholds are exceeded.     |
+| Retries         | Failed requests can be retried using exponential backoff.                                                            |
+| Health Checks   | Active and passive health checks identify unavailable upstream instances and keep traffic away from unhealthy targets. |
 
-Prevents repeated requests from reaching an unhealthy upstream after configured failure thresholds are exceeded.
+> [!WARNING]
+> Retry policies should be configured carefully for non-idempotent operations such as payments or other state-changing requests.
 
-### Retries
-
-Failed requests can be retried using exponential backoff.
-
-### Health Checks
-
-Active and passive health checks help identify unavailable upstream instances and keep traffic away from unhealthy targets.
-
-> Retry policies should be configured carefully for non-idempotent operations such as payments or state-changing requests.
+---
 
 ## Security
 
 JanusGate centralizes common API security concerns at the gateway layer.
 
-### Authentication
+**Authentication**
 
 - JWT validation
 - API Key management
 
-### Traffic Protection
+**Traffic Protection**
 
 - Distributed rate limiting
 - Configurable request controls
 - Circuit breaking
 - Upstream health management
 
+> [!NOTE]
 > Authentication, authorization, TLS termination, secret management, and network policies should be configured according to your deployment's security requirements.
+
+---
 
 ## Docker
 
@@ -448,45 +477,44 @@ Run the pre-built image directly from Docker Hub:
 docker run --rm -p 8080:8080 alanshabrandi/janusgate:latest
 ```
 
-Or build the image locally:
+Or build the image locally and run it:
 
 ```bash
 docker build -t janusgate:latest .
+docker run --rm -p 8080:8080 janusgate:latest
 ```
 
-Run it:
-
-```bash
-docker run --rm -p 8080:8080 JanusGate:latest
-```
-
-For local development with dependencies and observability services, use:
+For local development with dependencies and observability services:
 
 ```bash
 docker compose up -d
 ```
 
+---
+
 ## Kubernetes Deployment
 
 JanusGate includes out-of-the-box Kubernetes manifests for quick cluster deployment.
 
-1. Apply the configuration, deployment, and service:
+**1. Apply the configuration, deployment, and service**
 
 ```bash
 kubectl apply -f deployments/k8s/
 ```
 
-2. Wait for the pods to become ready:
+**2. Wait for the pods to become ready**
 
 ```bash
 kubectl get pods -w
 ```
 
-3. Forward the port to access the gateway locally:
+**3. Forward the port to access the gateway locally**
 
 ```bash
 kubectl port-forward service/janusgate-service 8080:8080
 ```
+
+---
 
 ## CI/CD Pipeline
 
@@ -501,69 +529,46 @@ Every push and pull request triggers an automated workflow that:
 
 This ensures that the `main` branch is always stable and ready for Kubernetes deployment.
 
-## Configuration Hot Reload
-
-JanusGate supports configuration hot reload.
-
-```text
-config.yaml
-    │
-    ▼
-┌───────────────┐
-│ Config Watcher │
-└───────┬───────┘
-        │
-        ▼
-┌───────────────┐
-│ Runtime Config│
-└───────┬───────┘
-        │
-        ▼
-    Active Routes
-```
-
-Changes to routing and gateway behavior are applied atomically and lock-free in memory using `atomic.Pointer`. This guarantees zero-downtime and zero blocking overhead for active requests during a hot-reload.
+---
 
 ## Contributing
 
-Contributions are welcome.
-
-### Development workflow
+Contributions are welcome!
 
 1. Fork the repository.
 2. Create a feature branch.
 3. Implement your changes.
 4. Add or update tests.
-5. Run the test suite.
-6. Run linting.
-7. Open a Pull Request with a clear description of the changes.
+5. Run the test suite and the linter:
 
-Before submitting:
+   ```bash
+   make test
+   make lint
+   ```
 
-```bash
-make test
-make lint
-```
+6. Open a Pull Request with a clear description of the changes.
 
 Please keep pull requests focused, tested, and easy to review.
 
+---
+
 ## Roadmap
 
-Potential future improvements:
-
+- [x] Kubernetes-native deployment manifests
 - [ ] Admin API for runtime configuration
 - [ ] More load-balancing strategies
 - [ ] mTLS support
 - [ ] WebSocket and gRPC optimizations
 - [ ] Distributed configuration storage
 - [ ] Advanced authentication providers
-- [x] Kubernetes-native deployment manifests
 - [ ] Gateway-level caching
 - [ ] More detailed dashboards and alerts
 
+---
+
 ## Documentation
 
-Additional documentation can live under:
+Additional documentation lives under `docs/`:
 
 ```text
 docs/
@@ -576,30 +581,34 @@ docs/
 
 Architecture diagrams and operational guides should be kept close to the implementation and updated alongside major changes.
 
+---
+
 ## Author
 
-**Alan**
+**Alan Shabrandi**
 
 - LinkedIn: [alan-shabrandi](https://linkedin.com/in/alan-shabrandi)
 - GitHub: [@alan-shabrandi](https://github.com/alan-shabrandi)
 
 If you have any questions or want to discuss backend engineering, system design, or Go, feel free to reach out!
 
+---
+
 ## License
 
-This project is licensed under the **MIT License**.
+This project is licensed under the **MIT License**. See the [`LICENSE`](LICENSE) file for the complete license text.
 
-See the [`LICENSE`](LICENSE) file for the complete license text.
+---
 
 ## Support the Project
 
 If you find JanusGate useful:
 
-- Star the repository
-- Report bugs
-- Open feature requests
-- Contribute improvements
-- Improve the documentation
+- ⭐ Star the repository
+- 🐛 Report bugs
+- 💡 Open feature requests
+- 🤝 Contribute improvements
+- 📖 Improve the documentation
 
 ---
 
@@ -607,6 +616,6 @@ If you find JanusGate useful:
 
 **Built with Go**
 
-[Documentation](docs/) · [Issues](../../issues) · [Pull Requests](../../pulls)
+[Documentation](docs/) · [Issues](https://github.com/alan-shabrandi/JanusGate/issues) · [Pull Requests](https://github.com/alan-shabrandi/JanusGate/pulls)
 
 </div>
