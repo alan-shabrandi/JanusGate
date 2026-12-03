@@ -73,28 +73,68 @@ flowchart LR
 - **Observability:** Prometheus metrics, Grafana dashboards, and OpenTelemetry tracing.
 - **Scalability:** Stateless gateway architecture designed for horizontal scaling.
 
-### Request Flow
 
-```text
-Client
-  │
-  ▼
-┌───────────────────────────────┐
-│            JanusGate          │
-│                               │
-│  Routing → Auth → Rate Limit  │
-│           → Load Balance      │
-│           → Resilience        │
-└───────────────┬───────────────┘
-                │
-        ┌───────┼────────┐
-        ▼       ▼        ▼
-     Service  Service  Service
-        │
-        └──────────► Redis
+### Request Lifecycle
+
+The following sequence illustrates how an incoming request travels through the gateway, from middleware processing to upstream response handling.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client
+    participant Gateway as JanusGate
+    participant Recovery as Recovery Middleware
+    participant Logger as Structured Logger
+    participant Tracing as OpenTelemetry
+    participant Limiter as Rate Limiter
+    participant Redis
+    participant Auth as JWT Middleware
+    participant Router as Dynamic Router
+    participant LB as Load Balancer
+    participant CB as Circuit Breaker
+    participant Upstream as Upstream Service
+
+    Client->>Gateway: HTTP request
+    Gateway->>Recovery: Enter middleware chain
+    Recovery->>Logger: Continue request
+    Logger->>Tracing: Create / propagate span
+    Tracing->>Limiter: Check request quota
+    Limiter->>Redis: Check / update token bucket
+    Redis-->>Limiter: Quota decision
+
+    alt Rate limit exceeded
+        Limiter-->>Client: 429 Too Many Requests
+    else Request allowed
+        Limiter->>Auth: Validate JWT
+
+        alt Invalid or expired token
+            Auth-->>Client: 401 Unauthorized
+        else Authenticated
+            Auth->>Router: Resolve route
+            Router->>LB: Select upstream
+            LB->>CB: Execute upstream request
+
+            alt Circuit breaker is open
+                CB-->>Gateway: Reject upstream call
+                Gateway-->>Client: Gateway error response
+            else Circuit breaker permits request
+                CB->>Upstream: Forward HTTP request
+                Upstream-->>CB: HTTP response
+
+                opt Retry policy applies after eligible failure
+                    CB->>Upstream: Retry with exponential backoff
+                    Upstream-->>CB: Retry response
+                end
+
+                CB-->>Gateway: Final upstream response
+                Gateway-->>Client: Return HTTP response
+            end
+        end
+    end
+
+    Note over Gateway,Redis: Redis-backed distributed rate limiting
+    Note over Gateway,Upstream: OpenTelemetry traces and Prometheus metrics
 ```
-
-The architecture keeps the gateway lightweight while supporting horizontal scaling and centralized traffic control.
 
 ## Quick Start
 
