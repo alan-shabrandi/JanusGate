@@ -82,15 +82,15 @@ flowchart LR
 
 ## Design Decisions & Trade-offs
 
-| Decision                                          | Why                                                                                                                                  | Trade-off                                                                   |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| **Stateless gateway, shared state in Redis**      | Any replica can serve any request, so the gateway scales horizontally                                                                | Redis is required at startup, even when no route uses rate limiting         |
-| **Rate limiter as one atomic Redis Lua script**   | Check-and-update happens in a single round trip, so replicas cannot race each other                                                  | One extra network hop per rate-limited request                              |
-| **Fail-open when the limiter errors**             | An outage in Redis does not take the API down: the error is logged and the request proceeds                                          | Limits are not enforced while Redis is unavailable                          |
-| **Per-route middleware pipelines**                | A route pays only for what it uses: the limiter and JWT check are added only when configured                                         | Pipelines are rebuilt on every config reload                                |
-| **Rate limit runs before JWT validation**         | Excess traffic is rejected cheaply, before any token verification                                                                    | Limits cannot be keyed on the authenticated identity                        |
-| **`atomic.Pointer` for config and routing table** | Request handlers read the active snapshot without locks, so reloads never block traffic                                              | The whole table is replaced as a snapshot instead of being patched in place |
-| **Idempotent-only retries**                       | Only `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and `TRACE` are retried, so state-changing calls such as `POST` are never duplicated | Failed `POST` and `PATCH` requests are never retried automatically          |
+| Decision                                          | Why                                                                                                                                  | Trade-off                                                                                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Stateless gateway, shared state in Redis**      | Any replica can serve any request, so the gateway scales horizontally                                                                | Redis is initialized only when at least one route enables rate limiting. Once initialized, the connection remains open until shutdown. |
+| **Rate limiter as one atomic Redis Lua script**   | Check-and-update happens in a single round trip, so replicas cannot race each other                                                  | One extra network hop per rate-limited request                                                                                         |
+| **Fail-open when the limiter errors**             | An outage in Redis does not take the API down: the error is logged and the request proceeds                                          | Limits are not enforced while Redis is unavailable                                                                                     |
+| **Per-route middleware pipelines**                | A route pays only for what it uses: the limiter and JWT check are added only when configured                                         | Pipelines are rebuilt on every config reload                                                                                           |
+| **Rate limit runs before JWT validation**         | Excess traffic is rejected cheaply, before any token verification                                                                    | Limits cannot be keyed on the authenticated identity                                                                                   |
+| **`atomic.Pointer` for config and routing table** | Request handlers read the active snapshot without locks, so reloads never block traffic                                              | The whole table is replaced as a snapshot instead of being patched in place                                                            |
+| **Idempotent-only retries**                       | Only `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and `TRACE` are retried, so state-changing calls such as `POST` are never duplicated | Failed `POST` and `PATCH` requests are never retried automatically                                                                     |
 
 ## Quick Start
 
@@ -293,10 +293,10 @@ The service exposes the proxy on port 8080 and the Prometheus metrics on port 90
 
 ## Roadmap & Known Limitations
 
-Redis is required at startup even when no route enables rate limiting, configuration is file-based, and there is no API-key authentication, mTLS, or response caching yet.
+Redis is initialized on startup only when at least one route enables rate limiting. Routes can also enable rate limiting through hot reload, which initializes Redis before applying the new routing table. Configuration is file-based, and API-key authentication, mTLS, and response caching are not yet supported.
 
 - [x] Kubernetes manifests
-- [ ] Start without Redis when no route uses rate limiting
+- [x] Start without Redis when no route uses rate limiting
 - [ ] API-key authentication
 - [ ] Admin API for runtime configuration
 - [ ] mTLS between the gateway and upstreams

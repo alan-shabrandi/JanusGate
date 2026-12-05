@@ -79,6 +79,7 @@ func NewRedisLimiter(cfg config.RedisConfig) (RateLimiter, error) {
 	defer cancel()
 
 	if err := client.Ping(ctx).Err(); err != nil {
+		_ = client.Close()
 		return nil, fmt.Errorf("redis connection ping failed: %w", err)
 	}
 

@@ -51,6 +51,19 @@ type RouteConfig struct {
 	Upstreams         []UpstreamConfig     `mapstructure:"upstreams" json:"upstreams" yaml:"upstreams"`
 }
 
+// HasEnabledRateLimit reports whether at least one route
+// has rate limiting enabled with a valid request limit.
+func HasEnabledRateLimit(routes []RouteConfig) bool {
+	for _, route := range routes {
+		if route.RateLimit.Enabled &&
+			route.RateLimit.RequestsPerSecond > 0 {
+			return true
+		}
+	}
+
+	return false
+}
+
 type RateLimitConfig struct {
 	Enabled           bool `mapstructure:"enabled" json:"enabled" yaml:"enabled"`
 	RequestsPerSecond int  `mapstructure:"requests_per_second" json:"requests_per_second" yaml:"requests_per_second"`

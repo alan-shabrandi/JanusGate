@@ -1,0 +1,52 @@
+server:
+  port: 18080
+
+redis:
+  addr: "127.0.0.1:6379"
+  password: ""
+  db: 0
+
+auth:
+  jwt_secret: "super-secret-key-janusgate-32bytes!!"
+
+routes:
+  - id: "user-service"
+    path_prefix: "/api/v1/users"
+    strip_prefix: true
+    requires_auth: false
+
+    rate_limit:
+      enabled: false
+      requests_per_second: 1
+
+    timeout: 3s
+
+    retry:
+      attempts: 2
+      initial_interval: 100ms
+      max_interval: 1s
+
+    upstreams:
+      - url: "http://localhost:8081"
+        weight: 3
+
+      - url: "http://localhost:8082"
+        weight: 1
+
+      - url: "http://localhost:8083"
+        weight: 1
+
+  - id: "payment-service"
+    path_prefix: "/api/v1/payments"
+    strip_prefix: false
+    requires_auth: false
+
+    rate_limit:
+      enabled: false
+      requests_per_second: 1
+
+    timeout: 5s
+
+    upstreams:
+      - url: "http://localhost:8084"
+        weight: 1
