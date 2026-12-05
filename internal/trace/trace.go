@@ -9,9 +9,8 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	"go.opentelemetry.io/otel/trace"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 const defaultTracerName = "janusgate/tracer"
@@ -42,9 +41,7 @@ func InitTracer(ctx context.Context, cfg Config) (func(context.Context) error, e
 	}
 
 	if cfg.Insecure {
-		opts = append(opts,
-			otlptracegrpc.WithTLSCredentials(insecure.NewCredentials()),
-		)
+		opts = append(opts, otlptracegrpc.WithInsecure())
 	}
 
 	exporter, err := otlptracegrpc.New(ctx, opts...)
@@ -57,10 +54,11 @@ func InitTracer(ctx context.Context, cfg Config) (func(context.Context) error, e
 		resource.NewWithAttributes(
 			semconv.SchemaURL,
 			semconv.ServiceNameKey.String(cfg.ServiceName),
-			semconv.DeploymentEnvironmentKey.String(cfg.Environment),
+			semconv.DeploymentEnvironmentNameKey.String(cfg.Environment),
 		),
 	)
 	if err != nil {
+		_ = exporter.Shutdown(ctx)
 		return nil, fmt.Errorf("failed to create trace resource: %w", err)
 	}
 

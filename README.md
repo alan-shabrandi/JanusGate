@@ -106,7 +106,9 @@ flowchart LR
 
 ## Quick Start
 
-**Prerequisites:** Go 1.27+ and Docker with Docker Compose. The Compose file starts the supporting infrastructure; the gateway and the mock upstreams run locally.
+**Prerequisites:** Go 1.27+. Docker with Docker Compose is required only for the full-stack setup below. The Compose file starts the supporting infrastructure; the gateway and the mock upstreams run locally.
+
+### Full stack setup
 
 ```bash
 git clone https://github.com/alan-shabrandi/JanusGate
@@ -119,7 +121,7 @@ docker compose up -d
 go run ./cmd/mockserver &
 
 # 3. The gateway on :8080 (reads ./config.yaml)
-go run ./cmd/gateway
+go run ./cmd/gateway -config config.yaml
 ```
 
 In another terminal:
@@ -136,6 +138,32 @@ curl -i http://localhost:8080/api/v1/payments
 
 Each response is a small JSON document that names the upstream port that handled it.
 
+### Fastest way to try it (no Docker, no Redis)
+
+For a quick local run, use the configuration that does not enable rate limiting. No Docker or Redis service is needed.
+
+```bash
+git clone https://github.com/alan-shabrandi/JanusGate
+cd JanusGate
+
+# Start the mock upstream services
+go run ./cmd/mockserver &
+
+# Start the gateway using the no-Redis configuration
+go run ./cmd/gateway -config config.no-redis.yaml
+```
+
+Once the gateway has started, open another terminal in the project directory and run:
+
+```bash
+curl -i http://localhost:8080/api/v1/users
+curl -i http://localhost:8080/api/v1/payments
+```
+
+Redis is connected lazily: if no route enables `rate_limit`, the gateway never opens a connection to it. If a hot reload enables rate limiting while Redis is unreachable, the reload is rejected and the current routing table stays active.
+
+For the full stack (Redis, Prometheus, Grafana, Jaeger), follow the full-stack setup above.
+
 **Try hot reload.** With the gateway running, change a value in `config.yaml` (for example, a route's `lb_strategy`) and save. The gateway logs `Router state atomically updated with new routing table` and applies the change without a restart.
 
 | Service         | URL                             | Purpose                                     |
@@ -148,7 +176,7 @@ Each response is a small JSON document that names the upstream port that handled
 
 ## Configuration
 
-Gateway behavior is defined in `config.yaml`.
+Gateway behavior is defined in `config.yaml` by default. Use the `-config` flag to select another configuration file; for example, `config.no-redis.yaml` provides a local setup whose routes do not enable rate limiting.
 
 ```yaml
 server:
@@ -194,8 +222,8 @@ routes:
 
 > **Security:** The JWT secret is never read from a committed file. Provide it through the
 > `JANUS_AUTH_JWT_SECRET` environment variable (at least 32 characters, for example the output of
-> `openssl rand -hex 32`). It is required only when at least one route sets `requires_auth: true`.
-> The gateway refuses to start without it and rejects publicly known example values. In production,
+> `openssl rand -hex 32`). It is required only when at least one route sets `requires_auth: true`. The
+> gateway refuses to start without it and rejects publicly known example values. In production,
 > inject it from a secret manager. Enabling authentication on a gateway that started without any
 > authenticated route requires a restart: a hot reload that adds `requires_auth: true` is rejected.
 
@@ -353,7 +381,8 @@ Release images are published to GitHub Container Registry on version tags:
 │   ├── k8s/                  # Kubernetes manifests
 │   └── observability/        # Prometheus config, Grafana provisioning, dashboard
 ├── scripts/bench.sh          # Reproducible benchmark
-├── config.yaml               # Gateway configuration
+├── config.yaml               # Full-stack gateway configuration
+├── config.no-redis.yaml      # Local configuration that does not enable rate limiting
 ├── docker-compose.yml        # Redis, Prometheus, Grafana, Jaeger
 ├── Dockerfile
 └── Makefile

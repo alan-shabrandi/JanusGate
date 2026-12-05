@@ -19,6 +19,7 @@ import (
 	"janusgate/internal/middleware"
 	"janusgate/internal/ratelimit"
 	"janusgate/internal/router"
+	internalTrace "janusgate/internal/trace"
 	"janusgate/internal/upstream"
 )
 
@@ -61,6 +62,7 @@ func initializeRateLimiter(
 		ratelimit.NewLazyRedisLimiter,
 	)
 }
+
 func main() {
 	configPath := flag.String(
 		"config",
@@ -125,12 +127,14 @@ func main() {
 	// Initialize the JWT manager only when a route requires authentication.
 	// The variable stays an interface so that "no manager" is a true nil.
 	var jwtMgr auth.TokenManager
+
 	if config.AnyRouteRequiresAuth(cfg.Routes) {
 		mgr, err := auth.NewJWTManager(cfg.Auth.JWTSecret, "")
 		if err != nil {
 			slog.Error("Failed to initialize JWT Manager", "error", err)
 			os.Exit(1)
 		}
+
 		jwtMgr = mgr
 	}
 
@@ -221,7 +225,57 @@ func main() {
 		}()
 	}
 
+	// Initialize OpenTelemetry tracing.
+	// This must happen before constructing the tracing middleware.
+	traceShutdown, traceErr := internalTrace.InitTracer(
+		ctx,
+		internalTrace.Config{
+			ServiceName: "janusgate",
+			Environment: "development",
+			Endpoint:    "localhost:4317",
+			Insecure:    true,
+			SampleRatio: 1.0,
+		},
+	)
+
+	if traceErr != nil {
+		// Tracing is an observability feature.
+		// Its initialization failure should not prevent the gateway
+		// from serving requests.
+		slog.Error(
+			"Failed to initialize OpenTelemetry tracing. Continuing without tracing.",
+			"error", traceErr,
+		)
+	} else {
+		slog.Info(
+			"OpenTelemetry tracing initialized",
+			"service", "janusgate",
+			"endpoint", "localhost:4317",
+			"environment", "development",
+		)
+
+		// Flush and shut down the tracer provider on application exit.
+		// This defer runs after the HTTP server has completed shutdown.
+		defer func() {
+			shutdownCtx, shutdownCancel := context.WithTimeout(
+				context.Background(),
+				5*time.Second,
+			)
+			defer shutdownCancel()
+
+			if err := traceShutdown(shutdownCtx); err != nil {
+				slog.Error(
+					"Failed to shut down OpenTelemetry tracer",
+					"error", err,
+				)
+			} else {
+				slog.Info("OpenTelemetry tracer shut down successfully")
+			}
+		}()
+	}
+
 	// Global middleware chain.
+	// The tracer provider has already been initialized.
 	globalChain := middleware.New(
 		middleware.Recovery,
 		middleware.RequestID(),
@@ -239,11 +293,10 @@ func main() {
 		Addr:              serverAddr,
 		Handler:           serverHandler,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		ReadTimeout:       cfg.Server.ReadTimeout,
+		WriteTimeout:      cfg.Server.WriteTimeout,
+		IdleTimeout:       cfg.Server.IdleTimeout,
 	}
-
 	// Start gateway server.
 	go func() {
 		slog.Info(
@@ -310,6 +363,7 @@ func main() {
 				"Shutdown signal received. Shutting down JanusGate gracefully...",
 			)
 
+			// Stop background tasks.
 			cancel()
 
 			shutdownCtx, shutdownCancel := context.WithTimeout(
@@ -317,12 +371,24 @@ func main() {
 				5*time.Second,
 			)
 
-			_ = pprofServer.Shutdown(shutdownCtx)
-			_ = metricsServer.Shutdown(shutdownCtx)
-
+			// Stop accepting new connections and drain active requests.
 			if err := server.Shutdown(shutdownCtx); err != nil {
 				slog.Error(
-					"Server forced to shutdown",
+					"Gateway server forced to shutdown",
+					"error", err,
+				)
+			}
+
+			if err := pprofServer.Shutdown(shutdownCtx); err != nil {
+				slog.Error(
+					"Failed to shut down pprof server",
+					"error", err,
+				)
+			}
+
+			if err := metricsServer.Shutdown(shutdownCtx); err != nil {
+				slog.Error(
+					"Failed to shut down metrics server",
 					"error", err,
 				)
 			}

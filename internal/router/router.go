@@ -20,6 +20,9 @@ import (
 	"janusgate/internal/proxy"
 	"janusgate/internal/ratelimit"
 	"janusgate/internal/upstream"
+
+	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	oteltrace "go.opentelemetry.io/otel/trace"
 )
 
 var (
@@ -52,7 +55,12 @@ type memoryRouter struct {
 	limiter  ratelimit.RateLimiter
 }
 
-func NewRouter(routes []config.RouteConfig, tokenMgr auth.TokenManager, reg *upstream.Registry, limiter ratelimit.RateLimiter) Router {
+func NewRouter(
+	routes []config.RouteConfig,
+	tokenMgr auth.TokenManager,
+	reg *upstream.Registry,
+	limiter ratelimit.RateLimiter,
+) Router {
 	r := &memoryRouter{
 		tokenMgr: tokenMgr,
 		registry: reg,
@@ -71,12 +79,18 @@ func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 
 	for _, route := range routes {
 		if len(route.Upstreams) == 0 {
-			slog.Warn("Route has no upstreams configured, skipping...", "route_id", route.ID)
+			slog.Warn(
+				"Route has no upstreams configured, skipping...",
+				"route_id", route.ID,
+			)
 			continue
 		}
 
 		if route.PathPrefix == "" {
-			return fmt.Errorf("route %s has empty path_prefix", route.ID)
+			return fmt.Errorf(
+				"route %s has empty path_prefix",
+				route.ID,
+			)
 		}
 
 		if route.RequiresAuth && r.tokenMgr == nil {
@@ -92,7 +106,11 @@ func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 
 		if r.registry != nil {
 			for _, u := range route.Upstreams {
-				r.registry.RegisterServer(route.ID, u.URL, u.Weight)
+				r.registry.RegisterServer(
+					route.ID,
+					u.URL,
+					u.Weight,
+				)
 			}
 		}
 
@@ -107,109 +125,179 @@ func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 		upstreamProxies := make(map[string]http.Handler, len(route.Upstreams))
 
 		for _, u := range route.Upstreams {
-			revProxy, err := proxy.NewProxy(u.URL, &cbConfig, route.Retry, r.registry)
+			revProxy, err := proxy.NewProxy(
+				u.URL,
+				&cbConfig,
+				route.Retry,
+				r.registry,
+			)
 			if err != nil {
-				return fmt.Errorf("failed to create proxy for route %s (upstream %s): %w", route.ID, u.URL, err)
+				return fmt.Errorf(
+					"failed to create proxy for route %s (upstream %s): %w",
+					route.ID,
+					u.URL,
+					err,
+				)
 			}
+
 			upstreamProxies[u.URL] = revProxy
 		}
 
 		balancer := loadbalance.NewBalancer(route.LBStrategy)
 		routeID := route.ID
 
-		var dynamicHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if r.registry == nil {
-				if primary, ok := upstreamProxies[route.Upstreams[0].URL]; ok {
-					primary.ServeHTTP(w, req)
+		var dynamicHandler http.Handler = http.HandlerFunc(
+			func(w http.ResponseWriter, req *http.Request) {
+				if r.registry == nil {
+					if primary, ok := upstreamProxies[route.Upstreams[0].URL]; ok {
+						primary.ServeHTTP(w, req)
+						return
+					}
+
+					writeJSONError(
+						w,
+						http.StatusServiceUnavailable,
+						"Service Unavailable",
+						"No upstream available",
+						req.URL.Path,
+					)
 					return
 				}
-				writeJSONError(w, http.StatusServiceUnavailable, "Service Unavailable", "No upstream available", req.URL.Path)
-				return
-			}
 
-			maxAttempts := 1
-			if route.Retry.Attempts > 0 {
-				maxAttempts = route.Retry.Attempts + 1
-			}
+				maxAttempts := 1
+				if route.Retry.Attempts > 0 {
+					maxAttempts = route.Retry.Attempts + 1
+				}
 
-			triedServers := make(map[string]bool)
+				triedServers := make(map[string]bool)
 
-			for attempt := 0; attempt < maxAttempts; attempt++ {
-				healthyServers := r.registry.GetHealthyServers(routeID)
+				for attempt := 0; attempt < maxAttempts; attempt++ {
+					healthyServers := r.registry.GetHealthyServers(routeID)
 
-				var availableServers []*upstream.Server
-				for _, srv := range healthyServers {
-					if !triedServers[srv.URL] {
-						availableServers = append(availableServers, srv)
+					var availableServers []*upstream.Server
+
+					for _, srv := range healthyServers {
+						if !triedServers[srv.URL] {
+							availableServers = append(
+								availableServers,
+								srv,
+							)
+						}
+					}
+
+					if len(availableServers) == 0 {
+						if attempt > 0 {
+							break
+						}
+
+						writeJSONError(
+							w,
+							http.StatusServiceUnavailable,
+							"Service Unavailable",
+							"No healthy upstream servers available for this route",
+							req.URL.Path,
+						)
+						return
+					}
+
+					var selectedServer *upstream.Server
+					var err error
+
+					if keyedBalancer, ok := balancer.(loadbalance.KeyedBalancer); ok {
+						clientIP := getClientIP(req)
+
+						selectedServer, err = keyedBalancer.NextWithKey(
+							availableServers,
+							clientIP,
+						)
+					} else {
+						selectedServer, err = balancer.Next(availableServers)
+					}
+
+					if err != nil || selectedServer == nil {
+						writeJSONError(
+							w,
+							http.StatusServiceUnavailable,
+							"Service Unavailable",
+							"Failed to select healthy upstream server",
+							req.URL.Path,
+						)
+						return
+					}
+
+					handler, ok := upstreamProxies[selectedServer.URL]
+					if !ok {
+						writeJSONError(
+							w,
+							http.StatusBadGateway,
+							"Bad Gateway",
+							"Selected upstream handler not found",
+							req.URL.Path,
+						)
+						return
+					}
+
+					triedServers[selectedServer.URL] = true
+
+					rec := httptest.NewRecorder()
+
+					selectedServer.ActiveConns.Add(1)
+					handler.ServeHTTP(rec, req)
+					selectedServer.ActiveConns.Add(-1)
+
+					if rec.Code < 500 || attempt == maxAttempts-1 {
+						for k, v := range rec.Header() {
+							w.Header()[k] = v
+						}
+
+						w.WriteHeader(rec.Code)
+						_, _ = w.Write(rec.Body.Bytes())
+						return
+					}
+
+					if route.Retry.InitialInterval > 0 {
+						time.Sleep(route.Retry.InitialInterval)
 					}
 				}
 
-				if len(availableServers) == 0 {
-					if attempt > 0 {
-						break
-					}
-					writeJSONError(w, http.StatusServiceUnavailable, "Service Unavailable", "No healthy upstream servers available for this route", req.URL.Path)
-					return
-				}
-
-				var selectedServer *upstream.Server
-				var err error
-
-				if keyedBalancer, ok := balancer.(loadbalance.KeyedBalancer); ok {
-					clientIP := getClientIP(req)
-					selectedServer, err = keyedBalancer.NextWithKey(availableServers, clientIP)
-				} else {
-					selectedServer, err = balancer.Next(availableServers)
-				}
-
-				if err != nil || selectedServer == nil {
-					writeJSONError(w, http.StatusServiceUnavailable, "Service Unavailable", "Failed to select healthy upstream server", req.URL.Path)
-					return
-				}
-
-				handler, ok := upstreamProxies[selectedServer.URL]
-				if !ok {
-					writeJSONError(w, http.StatusBadGateway, "Bad Gateway", "Selected upstream handler not found", req.URL.Path)
-					return
-				}
-
-				triedServers[selectedServer.URL] = true
-
-				rec := httptest.NewRecorder()
-				selectedServer.ActiveConns.Add(1)
-				handler.ServeHTTP(rec, req)
-				selectedServer.ActiveConns.Add(-1)
-
-				if rec.Code < 500 || attempt == maxAttempts-1 {
-					for k, v := range rec.Header() {
-						w.Header()[k] = v
-					}
-					w.WriteHeader(rec.Code)
-					_, _ = w.Write(rec.Body.Bytes())
-					return
-				}
-
-				if route.Retry.InitialInterval > 0 {
-					time.Sleep(route.Retry.InitialInterval)
-				}
-			}
-
-			writeJSONError(w, http.StatusBadGateway, "Bad Gateway", "All retries to upstream servers failed", req.URL.Path)
-		})
+				writeJSONError(
+					w,
+					http.StatusBadGateway,
+					"Bad Gateway",
+					"All retries to upstream servers failed",
+					req.URL.Path,
+				)
+			},
+		)
 
 		if route.StripPrefix {
-			dynamicHandler = proxy.StripPrefix(route.PathPrefix, dynamicHandler)
+			dynamicHandler = proxy.StripPrefix(
+				route.PathPrefix,
+				dynamicHandler,
+			)
 		}
 
 		pipeline := middleware.New()
 		pipeline = pipeline.Use(middleware.Timeout(route.Timeout))
 
-		if r.limiter != nil && route.RateLimit.Enabled && route.RateLimit.RequestsPerSecond > 0 {
-			pipeline = pipeline.Use(middleware.RateLimit(r.limiter, route.RateLimit.RequestsPerSecond, time.Second))
+		if r.limiter != nil &&
+			route.RateLimit.Enabled &&
+			route.RateLimit.RequestsPerSecond > 0 {
+
+			pipeline = pipeline.Use(
+				middleware.RateLimit(
+					r.limiter,
+					route.RateLimit.RequestsPerSecond,
+					time.Second,
+				),
+			)
 		}
 
 		if route.RequiresAuth {
-			pipeline = pipeline.Use(middleware.Authenticate(r.tokenMgr))
+			pipeline = pipeline.Use(
+				middleware.Authenticate(r.tokenMgr),
+			)
+
 			slog.Info(
 				"Route loaded [PRIVATE]",
 				"id", route.ID,
@@ -236,52 +324,85 @@ func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 	}
 
 	r.routes.Store(&newRoutes)
-	slog.Info("Router state atomically updated with new routing table and load balancers", "total_routes", len(newRoutes))
+
+	slog.Info(
+		"Router state atomically updated with new routing table and load balancers",
+		"total_routes",
+		len(newRoutes),
+	)
 
 	return nil
 }
 
-func (r *memoryRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+func (r *memoryRouter) ServeHTTP(
+	w http.ResponseWriter,
+	req *http.Request,
+) {
 	if req.URL.Path == "/healthz" || req.URL.Path == "/health" {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("OK"))
 		return
 	}
+
 	routesPtr := r.routes.Load()
+
 	if routesPtr == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "Service Unavailable", "Gateway is initializing", req.URL.Path)
+		writeJSONError(
+			w,
+			http.StatusServiceUnavailable,
+			"Service Unavailable",
+			"Gateway is initializing",
+			req.URL.Path,
+		)
 		return
 	}
+
 	currentRoutes := *routesPtr
 
 	cleanPath := path.Clean(req.URL.Path)
 
 	var matchedHandler http.Handler
+	var matchedRoute string
+
 	methodMatched := false
 	pathMatched := false
 	longestPrefix := -1
 
+	// Exact path matching.
 	for _, entry := range currentRoutes {
-		if entry.config.MatchType == "exact" && entry.config.PathPrefix == cleanPath {
+		if entry.config.MatchType == "exact" &&
+			entry.config.PathPrefix == cleanPath {
+
 			pathMatched = true
+
 			if isMethodAllowed(entry.config.Methods, req.Method) {
 				matchedHandler = entry.handler
+				matchedRoute = entry.config.PathPrefix
 				methodMatched = true
 				break
 			}
 		}
 	}
 
+	// Prefix path matching.
+	// The longest matching prefix takes precedence.
 	if matchedHandler == nil {
 		for _, entry := range currentRoutes {
 			if entry.config.MatchType == "prefix" {
 				prefix := entry.config.PathPrefix
-				if strings.HasPrefix(cleanPath, prefix) && (len(cleanPath) == len(prefix) || cleanPath[len(prefix)] == '/' || prefix[len(prefix)-1] == '/') {
+
+				if strings.HasPrefix(cleanPath, prefix) &&
+					(len(cleanPath) == len(prefix) ||
+						cleanPath[len(prefix)] == '/' ||
+						prefix[len(prefix)-1] == '/') {
+
 					if len(prefix) > longestPrefix {
 						pathMatched = true
+
 						if isMethodAllowed(entry.config.Methods, req.Method) {
 							longestPrefix = len(prefix)
 							matchedHandler = entry.handler
+							matchedRoute = prefix
 							methodMatched = true
 						}
 					}
@@ -291,17 +412,50 @@ func (r *memoryRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 
 	if matchedHandler != nil {
+		// Update the active OpenTelemetry span with the matched route.
+		// The tracing middleware creates the span before the router
+		// matches the request, so the route is added here.
+		span := oteltrace.SpanFromContext(req.Context())
+
+		if span.SpanContext().IsValid() {
+			span.SetName(
+				fmt.Sprintf(
+					"HTTP %s %s",
+					req.Method,
+					matchedRoute,
+				),
+			)
+
+			span.SetAttributes(
+				semconv.HTTPRouteKey.String(matchedRoute),
+			)
+		}
+
 		matchedHandler.ServeHTTP(w, req)
 		return
 	}
 
 	if pathMatched && !methodMatched {
-		writeJSONError(w, http.StatusMethodNotAllowed, "Method Not Allowed",
-			fmt.Sprintf("HTTP method %s is not allowed for this route", req.Method), cleanPath)
+		writeJSONError(
+			w,
+			http.StatusMethodNotAllowed,
+			"Method Not Allowed",
+			fmt.Sprintf(
+				"HTTP method %s is not allowed for this route",
+				req.Method,
+			),
+			cleanPath,
+		)
 		return
 	}
 
-	writeJSONError(w, http.StatusNotFound, "Not Found", "No matching route found for the requested path", cleanPath)
+	writeJSONError(
+		w,
+		http.StatusNotFound,
+		"Not Found",
+		"No matching route found for the requested path",
+		cleanPath,
+	)
 }
 
 func getClientIP(req *http.Request) string {
@@ -309,27 +463,41 @@ func getClientIP(req *http.Request) string {
 		if idx := strings.IndexByte(xff, ','); idx != -1 {
 			return strings.TrimSpace(xff[:idx])
 		}
+
 		return strings.TrimSpace(xff)
 	}
+
 	if xreal := req.Header.Get("X-Real-IP"); xreal != "" {
 		return strings.TrimSpace(xreal)
 	}
+
 	return req.RemoteAddr
 }
 
-func isMethodAllowed(allowedMethods []string, reqMethod string) bool {
+func isMethodAllowed(
+	allowedMethods []string,
+	reqMethod string,
+) bool {
 	if len(allowedMethods) == 0 {
 		return true
 	}
+
 	for _, m := range allowedMethods {
 		if m == reqMethod || strings.EqualFold(m, reqMethod) {
 			return true
 		}
 	}
+
 	return false
 }
 
-func writeJSONError(w http.ResponseWriter, statusCode int, errType, message, path string) {
+func writeJSONError(
+	w http.ResponseWriter,
+	statusCode int,
+	errType string,
+	message string,
+	path string,
+) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 
