@@ -1,16 +1,18 @@
-<h1 align="center">JanusGate</h1>
+# JanusGate
 
 <p align="center">
   <strong>A stateless, high-performance API gateway and reverse proxy written in Go</strong>
 </p>
 
 <p align="center">
-  Centralizes JWT authentication, distributed rate limiting, routing, and resilience for microservices,<br/>
+  Centralizes JWT authentication, distributed rate limiting, routing, and resilience for microservices,
   with built-in metrics and distributed tracing.
 </p>
 
 <p align="center">
-  <a href="https://github.com/alan-shabrandi/JanusGate/actions"><img src="https://img.shields.io/github/actions/workflow/status/alan-shabrandi/JanusGate/ci.yml?style=flat-square&label=CI" alt="CI status"/></a>
+  <a href="https://github.com/alan-shabrandi/JanusGate/actions">
+    <img src="https://img.shields.io/github/actions/workflow/status/alan-shabrandi/JanusGate/ci.yml?style=flat-square&label=CI" alt="CI status"/>
+  </a>
   <img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27+"/>
   <img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="MIT License"/>
 </p>
@@ -32,19 +34,21 @@
 
 ## Why JanusGate
 
-In a microservice architecture, every service tends to re-implement the same cross-cutting concerns: token validation, throttling, retries, and metrics. JanusGate moves them into a single, stateless edge layer so that services stay focused on business logic and the gateway can scale horizontally on its own.
+In a microservice architecture, every service tends to re-implement the same cross-cutting concerns: token validation, throttling, retries, and metrics.
+
+JanusGate moves them into a single, stateless edge layer so that services stay focused on business logic and the gateway can scale horizontally on its own.
 
 ## Features
 
-| Area                   | Capabilities                                                                                                 |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------ |
-| **Routing & Proxying** | Path-prefix routing with configurable match type, per-route methods, path stripping, per-route timeouts      |
-| **Hot Reload**         | A config watcher swaps the routing table atomically, with no restart and no dropped requests                 |
-| **Load Balancing**     | Round-robin, weighted round-robin, least connections, IP hash, selectable per route                          |
-| **Rate Limiting**      | Redis-backed distributed limiter, executed as one atomic Lua script, configurable per route                  |
-| **Authentication**     | JWT validation, enabled per route                                                                            |
-| **Resilience**         | Retries with exponential backoff and jitter (idempotent methods only), circuit breaker, active health checks |
-| **Observability**      | Structured logs with request IDs, Prometheus metrics, OpenTelemetry tracing, Grafana dashboard, pprof        |
+| Area                   | Capabilities                                                                                                     |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| **Routing & Proxying** | Path-prefix routing with configurable match type, per-route methods, path stripping, and per-route timeouts      |
+| **Hot Reload**         | A config watcher swaps the routing table atomically, with no restart and no dropped requests                     |
+| **Load Balancing**     | Round-robin, weighted round-robin, least connections, and IP hash; selectable per route                          |
+| **Rate Limiting**      | Redis-backed distributed limiter, executed as one atomic Lua script, configurable per route                      |
+| **Authentication**     | JWT validation, enabled per route                                                                                |
+| **Resilience**         | Retries with exponential backoff and jitter (idempotent methods only), circuit breaker, and active health checks |
+| **Observability**      | Structured logs with request IDs, Prometheus metrics, OpenTelemetry tracing, Grafana dashboard, and pprof        |
 
 ## Architecture
 
@@ -114,13 +118,17 @@ In another terminal:
 
 ```bash
 curl -i http://localhost:8080/healthz
-curl -i http://localhost:8080/api/v1/users      # proxied to one of the upstreams on :8081-:8083
-curl -i http://localhost:8080/api/v1/payments   # proxied to the upstream on :8084
+
+# Proxied to one of the upstreams on :8081-:8083
+curl -i http://localhost:8080/api/v1/users
+
+# Proxied to the upstream on :8084
+curl -i http://localhost:8080/api/v1/payments
 ```
 
 Each response is a small JSON document that names the upstream port that handled it.
 
-**Try hot reload.** With the gateway running, change a value in `config.yaml` (for example a route's `lb_strategy`) and save. The gateway logs `Router state atomically updated with new routing table` and applies the change without a restart.
+**Try hot reload.** With the gateway running, change a value in `config.yaml` (for example, a route's `lb_strategy`) and save. The gateway logs `Router state atomically updated with new routing table` and applies the change without a restart.
 
 | Service         | URL                             | Purpose                                     |
 | --------------- | ------------------------------- | ------------------------------------------- |
@@ -179,8 +187,7 @@ routes:
 | `least_connections` (`least_conn`) | Routes to the upstream with the fewest connections |
 | `ip_hash` (`iphash`)               | Routes the same client IP to the same upstream     |
 
-> [!NOTE]
-> Never commit a real `jwt_secret`. The value above is a placeholder.
+> **Security:** Never commit a real `jwt_secret`. The value above is a placeholder. Use a securely generated secret and provide it through an appropriate secret-management mechanism in production.
 
 ## Performance
 
@@ -188,28 +195,28 @@ Two scenarios, each run directly against an upstream (baseline) and through the 
 
 **Throughput at saturation** (`wrk -t4 -c64`)
 
-| Path               | Requests/sec | p50     | p99     |
-| ------------------ | ------------ | ------- | ------- |
-| Direct to upstream | 87,936       | 0.65 ms | 2.09 ms |
-| Through JanusGate  | 22,264       | 2.85 ms | 6.45 ms |
+| Path               | Requests/sec |     p50 |     p99 |
+| ------------------ | -----------: | ------: | ------: |
+| Direct to upstream |       87,936 | 0.65 ms | 2.09 ms |
+| Through JanusGate  |       22,264 | 2.85 ms | 6.45 ms |
 
 **Latency under light load** (`wrk -t2 -c8`)
 
-| Path                 | p50           | p99           |
-| -------------------- | ------------- | ------------- |
-| Direct to upstream   | 0.25 ms       | 0.45 ms       |
-| Through JanusGate    | 0.73 ms       | 1.32 ms       |
+| Path                 |           p50 |           p99 |
+| -------------------- | ------------: | ------------: |
+| Direct to upstream   |       0.25 ms |       0.45 ms |
+| Through JanusGate    |       0.73 ms |       1.32 ms |
 | **Added by gateway** | **≈ 0.48 ms** | **≈ 0.87 ms** |
 
-**Methodology and caveats**
+### Methodology and caveats
 
 - **Hardware:** Intel Core i5-12400F (6 cores, 12 threads), 16 GB RAM, Ubuntu 24.04 on WSL2, Go 1.27.4, `wrk` 4.1.0.
 - **Setup:** `wrk`, the gateway, and the mock upstreams run on the same machine and compete for the same CPU. Under saturation, much of the latency is queueing, not gateway processing, which is why the light-load scenario is the better measure of per-request overhead.
 - **Route measured:** `/api/v1/users`, round-robin across three mock upstreams that return a ~70-byte JSON response with no artificial delay. Access logging stays enabled.
-- **What is not in the measured path:** authentication and rate limiting were disabled for this route, so the numbers cover routing, load balancing, and proxying only.
-- **Noise:** some individual runs showed p99 spikes of several hundred milliseconds, including when hitting the upstream directly. That points to host-level stalls (WSL2 on Windows) rather than the gateway, and the median discards them. Across all five light-load runs, the gateway's p99 stayed between 1.28 ms and 1.38 ms.
-- **Confidence:** a single machine and a synthetic workload. Treat the figures as indicative, not as a production SLA.
-- **Reproduce:** start the infrastructure, the mock upstreams, and the gateway as in [Quick Start](#quick-start), then run `./scripts/bench.sh` (requires `wrk`, takes about 4 minutes).
+- **What is not in the measured path:** Authentication and rate limiting were disabled for this route, so the numbers cover routing, load balancing, and proxying only.
+- **Noise:** Some individual runs showed p99 spikes of several hundred milliseconds, including when hitting the upstream directly. That points to host-level stalls (WSL2 on Windows) rather than the gateway, and the median discards them. Across all five light-load runs, the gateway's p99 stayed between 1.28 ms and 1.38 ms.
+- **Confidence:** A single machine and a synthetic workload. Treat the figures as indicative, not as a production SLA.
+- **Reproduce:** Start the infrastructure, the mock upstreams, and the gateway as in [Quick Start](#quick-start), then run `./scripts/bench.sh` (requires `wrk`, takes about 4 minutes).
 
 ## Resilience
 
@@ -227,27 +234,74 @@ Two scenarios, each run directly against an upstream (baseline) and through the 
 
 ## Observability
 
-- **Logs:** structured (`slog`), one line per request with client IP, status, and latency. Every response carries an `X-Request-Id` header.
-- **Metrics:** served on `:9090/metrics` and scraped by Prometheus. A Grafana dashboard is provisioned from `deployments/observability/`.
+- **Logs:** Structured (`slog`), one line per request with client IP, status, and latency. Every response carries an `X-Request-Id` header.
+- **Metrics:** Served on `:9090/metrics` and scraped by Prometheus. A Grafana dashboard is provisioned from `deployments/observability/`.
 - **Tracing:** OpenTelemetry middleware exports spans over OTLP. The Compose file includes Jaeger for local viewing.
 - **Profiling:** `pprof` is served on `localhost:6060` for local debugging.
 
 ## Testing & CI/CD
 
+JanusGate has unit tests across its core packages and integration tests that exercise Redis-backed rate limiting and gateway behavior.
+
+### Run the checks locally
+
 ```bash
-make build               # build bin/janusgate
-make test-integration    # integration tests (needs Docker for a Redis Testcontainer)
-make test-load           # k6 load test
-golangci-lint run        # linting
+# Full test suite, including integration tests
+go test ./... -count=1
+
+# Full test suite with the race detector
+go test -race ./... -count=1
+
+# Static analysis
+go vet ./...
+
+# Lint
+golangci-lint run ./...
+
+# Coverage across all packages
+go test -coverpkg=./... -coverprofile=coverage-all.out -count=1 ./...
+
+# Display total statement coverage
+go tool cover -func=coverage-all.out | tail -n 1
 ```
 
-- **Integration tests** start a real Redis through Testcontainers and exercise the gateway against mock upstreams, including the retry and health-check paths. They run with the race detector. Coverage of `./internal/...` from this suite is **43.9%**.
-- **CI** (GitHub Actions, on every push and pull request to `main`): `golangci-lint`, `go test -race ./...` with a coverage profile, and a build of the gateway.
-- **Releases:** pushing a `v*.*.*` tag builds the Docker image and publishes it to GitHub Container Registry (`ghcr.io/alan-shabrandi/janusgate`).
+**Latest local verification:**
+
+| Check                          | Result    |
+| ------------------------------ | --------- |
+| `go test ./... -count=1`       | Passed    |
+| `go test -race ./... -count=1` | Passed    |
+| `go vet ./...`                 | Passed    |
+| `golangci-lint run ./...`      | 0 issues  |
+| Overall statement coverage     | **73.6%** |
+
+The 73.6% figure is the total statement coverage reported across `./...` with `-coverpkg=./...`, including the full test suite and integration tests. It is not a package-specific coverage percentage.
+
+### Test coverage
+
+The test suite includes coverage for:
+
+- **Authentication:** JWT generation and validation, request authentication, and auth context handling.
+- **Middleware:** Authentication, authorization errors, request IDs, logging, metrics, rate limiting, recovery, tracing, timeout handling, response writers, and middleware chains.
+- **Routing:** Route matching, route configuration, security behavior, rate limiting, timeout handling, upstream selection, and configuration reload.
+- **Proxying:** Reverse proxy behavior, retries, passive health handling, tracing transport, and response handling.
+- **Resilience:** Circuit breaker behavior, retry behavior, and rate-limiter initialization.
+- **Metrics:** Prometheus collectors, metrics middleware, and metrics HTTP server behavior.
+- **Integration:** Redis-backed rate limiting using a real Redis instance started through Testcontainers.
+
+Integration tests require Docker because they start Redis through Testcontainers.
+
+### CI pipeline
+
+GitHub Actions runs on pushes and pull requests to `main`. The CI workflow runs linting, tests with the race detector and coverage collection, and a gateway build.
+
+**Releases:** Pushing a `v*.*.*` tag builds the Docker image and publishes it to GitHub Container Registry:
+
+`ghcr.io/alan-shabrandi/janusgate`
 
 ## Deployment
 
-Kubernetes manifests (ConfigMap, Redis, Deployment, and Service) live in `deployments/k8s/`:
+Kubernetes manifests (ConfigMap, Redis, Deployment, and Service) live in `deployments/k8s/`.
 
 ```bash
 kubectl apply -f deployments/k8s/
@@ -255,59 +309,77 @@ kubectl get pods -w
 kubectl port-forward service/janusgate-service 8080:8080
 ```
 
-The service exposes the proxy on port 8080 and the Prometheus metrics on port 9090. Release images are published to GitHub Container Registry on version tags (`ghcr.io/alan-shabrandi/janusgate`).
+The service exposes the proxy on port 8080 and the Prometheus metrics on port 9090.
+
+Release images are published to GitHub Container Registry on version tags:
+
+`ghcr.io/alan-shabrandi/janusgate`
 
 ## Project Structure
 
 ```text
 .
 ├── cmd/
-│   ├── gateway/             # Gateway entry point
-│   └── mockserver/          # Mock upstreams on :8081-:8084 for local runs
+│   ├── gateway/              # Gateway entry point
+│   └── mockserver/           # Mock upstreams on :8081-:8084 for local runs
 ├── internal/
-│   ├── auth/                # JWT token management
-│   ├── circuitbreaker/      # Circuit breaker
-│   ├── config/              # Configuration loading and hot reload
-│   ├── health/              # Active upstream health checks
-│   ├── loadbalance/         # Balancing strategies
-│   ├── metrics/             # Prometheus metrics
-│   ├── middleware/          # Recovery, request ID, tracing, logging, auth, rate limit, timeout
-│   ├── proxy/               # Reverse proxy, retry transport, path stripping
-│   ├── ratelimit/           # Redis-backed rate limiter
-│   ├── router/              # Route matching and per-route pipelines
-│   ├── server/              # HTTP server
-│   ├── trace/               # OpenTelemetry setup
-│   └── upstream/            # Upstream registry
+│   ├── auth/                 # JWT token management
+│   ├── circuitbreaker/       # Circuit breaker
+│   ├── config/               # Configuration loading and hot reload
+│   ├── health/               # Active upstream health checks
+│   ├── loadbalance/          # Balancing strategies
+│   ├── metrics/              # Prometheus metrics
+│   ├── middleware/           # Recovery, request ID, tracing, logging, auth, rate limit, timeout
+│   ├── proxy/                # Reverse proxy, retry transport, path stripping
+│   ├── ratelimit/            # Redis-backed rate limiter
+│   ├── router/               # Route matching and per-route pipelines
+│   ├── server/               # HTTP server
+│   ├── trace/                # OpenTelemetry setup
+│   └── upstream/             # Upstream registry
 ├── tests/
-│   ├── integration/         # Integration tests (Testcontainers)
-│   └── load/                # k6 load test
+│   ├── integration/          # Integration tests (Testcontainers)
+│   └── load/                 # k6 load test
 ├── deployments/
-│   ├── k8s/                 # Kubernetes manifests (ConfigMap, Redis, Deployment, Service)
-│   └── observability/       # Prometheus config, Grafana provisioning, dashboard
-├── scripts/bench.sh         # Reproducible benchmark
-├── config.yaml              # Gateway configuration
-├── docker-compose.yml       # Redis, Prometheus, Grafana, Jaeger
+│   ├── k8s/                  # Kubernetes manifests
+│   └── observability/        # Prometheus config, Grafana provisioning, dashboard
+├── scripts/bench.sh          # Reproducible benchmark
+├── config.yaml               # Gateway configuration
+├── docker-compose.yml        # Redis, Prometheus, Grafana, Jaeger
 ├── Dockerfile
 └── Makefile
 ```
 
 ## Roadmap & Known Limitations
 
-Redis is initialized on startup only when at least one route enables rate limiting. Routes can also enable rate limiting through hot reload, which initializes Redis before applying the new routing table. Configuration is file-based, and API-key authentication, mTLS, and response caching are not yet supported.
+Redis is initialized on startup only when at least one route enables rate limiting. Routes can also enable rate limiting through hot reload, which initializes Redis before applying the new routing table.
+
+Configuration is file-based. API-key authentication, mTLS, response caching, and an admin API are not yet supported.
 
 - [x] Kubernetes manifests
 - [x] Start without Redis when no route uses rate limiting
+- [x] Unit and integration tests for core gateway packages
+- [ ] Expand direct unit-test coverage for the remaining packages (`health`, `server`, `trace`, and `upstream`)
 - [ ] API-key authentication
 - [ ] Admin API for runtime configuration
 - [ ] mTLS between the gateway and upstreams
 - [ ] Gateway-level response caching
 - [ ] WebSocket and gRPC support
 - [ ] Distributed configuration storage
-- [ ] Unit tests for the `internal` packages
 
 ## Contributing
 
-Issues and pull requests are welcome. Please run the integration tests and `golangci-lint run` before opening a PR.
+Issues and pull requests are welcome.
+
+Before opening a PR, please run:
+
+```bash
+go test ./... -count=1
+go test -race ./... -count=1
+go vet ./...
+golangci-lint run ./...
+```
+
+Integration tests require Docker.
 
 ## License
 
