@@ -94,7 +94,13 @@ func TestTransport_RoundTripPassesThroughNon5xxResponses(t *testing.T) {
 					)
 				}
 
-				resp.Body.Close()
+				if err := resp.Body.Close(); err != nil {
+					t.Errorf(
+						"call %d: failed to close response body: %v",
+						i,
+						err,
+					)
+				}
 			}
 		})
 	}
@@ -145,7 +151,9 @@ func TestTransport_RoundTripServerErrorTripsCircuit(t *testing.T) {
 		)
 	}
 
-	resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("failed to close response body: %v", err)
+	}
 
 	// The first failure should have opened the circuit.
 	// The next request must be rejected.
@@ -158,7 +166,14 @@ func TestTransport_RoundTripServerErrorTripsCircuit(t *testing.T) {
 	resp, err = transport.RoundTrip(req2)
 
 	if resp != nil {
-		t.Errorf("expected nil response when circuit is open")
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Errorf(
+				"failed to close unexpected response body: %v",
+				closeErr,
+			)
+		}
+
+		t.Error("expected nil response when circuit is open")
 	}
 
 	if !errors.Is(err, ErrCircuitOpen) {
@@ -198,6 +213,13 @@ func TestTransport_RoundTripPropagatesTransportError(t *testing.T) {
 	resp, err := transport.RoundTrip(req)
 
 	if resp != nil {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Errorf(
+				"failed to close unexpected response body: %v",
+				closeErr,
+			)
+		}
+
 		t.Errorf("expected nil response, got %v", resp)
 	}
 
@@ -263,28 +285,55 @@ func TestTransport_HalfOpenLimitsRequestsAndClosesAfterSuccess(t *testing.T) {
 		t.Fatalf("unexpected error on initial request: %v", err)
 	}
 
-	if resp == nil || resp.StatusCode != http.StatusInternalServerError {
-		t.Fatal("expected initial 500 response")
+	if resp == nil {
+		t.Fatal("expected initial 500 response, got nil")
 	}
-	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf(
+			"expected initial status 500, got %d",
+			resp.StatusCode,
+		)
+	}
+
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("failed to close initial response body: %v", err)
+	}
 
 	// Step 2: Wait until the circuit transitions to half-open.
 	time.Sleep(timeout + 20*time.Millisecond)
 
 	type result struct {
-		resp *http.Response
-		err  error
+		statusCode  int
+		hasResponse bool
+		err         error
+		closeErr    error
 	}
 
 	probeResult := make(chan result, 1)
 
 	// Step 3: Start the first half-open probe.
+	// The response body is closed in this goroutine before
+	// the result is sent through the channel.
 	go func() {
 		resp, err := transport.RoundTrip(
 			httptest.NewRequest(http.MethodGet, "http://example.com", nil),
 		)
 
-		probeResult <- result{resp: resp, err: err}
+		probe := result{
+			err: err,
+		}
+
+		if resp != nil {
+			probe.hasResponse = true
+			probe.statusCode = resp.StatusCode
+
+			if resp.Body != nil {
+				probe.closeErr = resp.Body.Close()
+			}
+		}
+
+		probeResult <- probe
 	}()
 
 	select {
@@ -300,6 +349,15 @@ func TestTransport_HalfOpenLimitsRequestsAndClosesAfterSuccess(t *testing.T) {
 	)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Error("expected nil response while half-open limit is reached")
 	}
 
@@ -310,27 +368,30 @@ func TestTransport_HalfOpenLimitsRequestsAndClosesAfterSuccess(t *testing.T) {
 	// Step 5: Release the first probe and let it succeed.
 	release()
 
-	var probeResp *http.Response
-
 	select {
 	case probe := <-probeResult:
 		if probe.err != nil {
 			t.Fatalf("unexpected error from half-open probe: %v", probe.err)
 		}
-		probeResp = probe.resp
+
+		if !probe.hasResponse {
+			t.Fatal("expected successful half-open response")
+		}
+
+		if probe.statusCode != http.StatusOK {
+			t.Errorf("expected status 200, got %d", probe.statusCode)
+		}
+
+		if probe.closeErr != nil {
+			t.Errorf(
+				"failed to close probe response body: %v",
+				probe.closeErr,
+			)
+		}
 
 	case <-time.After(time.Second):
 		t.Fatal("half-open probe did not finish")
 	}
-
-	if probeResp == nil {
-		t.Fatal("expected successful half-open response")
-	}
-
-	if probeResp.StatusCode != http.StatusOK {
-		t.Errorf("expected status 200, got %d", probeResp.StatusCode)
-	}
-	probeResp.Body.Close()
 
 	// Step 6: The successful probe should have closed the circuit.
 	resp, err = transport.RoundTrip(
@@ -341,10 +402,20 @@ func TestTransport_HalfOpenLimitsRequestsAndClosesAfterSuccess(t *testing.T) {
 		t.Fatalf("expected circuit to be closed, got error: %v", err)
 	}
 
-	if resp == nil || resp.StatusCode != http.StatusOK {
+	if resp == nil {
 		t.Fatal("expected successful response after circuit recovery")
 	}
-	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf(
+			"expected status 200 after recovery, got %d",
+			resp.StatusCode,
+		)
+	}
+
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("failed to close recovery response body: %v", err)
+	}
 
 	if got := calls.Load(); got != 3 {
 		t.Errorf("expected 3 upstream calls, got %d", got)
@@ -384,10 +455,17 @@ func TestTransport_HalfOpenFailureReopensCircuit(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if resp == nil || resp.StatusCode != http.StatusInternalServerError {
-		t.Fatal("expected initial 500 response")
+	if resp == nil {
+		t.Fatal("expected initial 500 response, got nil")
 	}
-	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("expected initial status 500, got %d", resp.StatusCode)
+	}
+
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("failed to close initial response body: %v", err)
+	}
 
 	// Step 2: Wait for the half-open transition.
 	time.Sleep(timeout + 20*time.Millisecond)
@@ -401,10 +479,20 @@ func TestTransport_HalfOpenFailureReopensCircuit(t *testing.T) {
 		t.Fatalf("unexpected error from half-open probe: %v", err)
 	}
 
-	if resp == nil || resp.StatusCode != http.StatusInternalServerError {
-		t.Fatal("expected 500 response from half-open probe")
+	if resp == nil {
+		t.Fatal("expected 500 response from half-open probe, got nil")
 	}
-	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf(
+			"expected 500 response from half-open probe, got %d",
+			resp.StatusCode,
+		)
+	}
+
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("failed to close half-open response body: %v", err)
+	}
 
 	// Step 4: Circuit should be open again.
 	resp, err = transport.RoundTrip(
@@ -412,6 +500,15 @@ func TestTransport_HalfOpenFailureReopensCircuit(t *testing.T) {
 	)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Error("expected nil response after circuit reopened")
 	}
 
@@ -453,11 +550,21 @@ func TestTransport_OpensAfterMinimumRequests(t *testing.T) {
 			t.Fatalf("call %d: unexpected error: %v", i, err)
 		}
 
-		if resp == nil || resp.StatusCode != http.StatusInternalServerError {
-			t.Fatalf("call %d: expected 500 response", i)
+		if resp == nil {
+			t.Fatalf("call %d: expected 500 response, got nil", i)
 		}
 
-		resp.Body.Close()
+		if resp.StatusCode != http.StatusInternalServerError {
+			t.Errorf(
+				"call %d: expected 500 response, got %d",
+				i,
+				resp.StatusCode,
+			)
+		}
+
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("call %d: failed to close response body: %v", i, err)
+		}
 	}
 
 	// The minimum request count has been reached
@@ -467,6 +574,15 @@ func TestTransport_OpensAfterMinimumRequests(t *testing.T) {
 	)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Error("expected nil response because circuit is open")
 	}
 
@@ -480,7 +596,6 @@ func TestTransport_OpensAfterMinimumRequests(t *testing.T) {
 }
 
 func TestTransport_OpensWhenFailureRatioReachesThreshold(t *testing.T) {
-
 	statusCodes := []int{
 		http.StatusOK,
 		http.StatusInternalServerError,
@@ -520,11 +635,22 @@ func TestTransport_OpensWhenFailureRatioReachesThreshold(t *testing.T) {
 			t.Fatalf("call %d: unexpected error: %v", i, err)
 		}
 
-		if resp == nil || resp.StatusCode != expectedStatus {
-			t.Fatalf("call %d: expected status %d", i, expectedStatus)
+		if resp == nil {
+			t.Fatalf("call %d: expected response, got nil", i)
 		}
 
-		resp.Body.Close()
+		if resp.StatusCode != expectedStatus {
+			t.Errorf(
+				"call %d: expected status %d, got %d",
+				i,
+				expectedStatus,
+				resp.StatusCode,
+			)
+		}
+
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("call %d: failed to close response body: %v", i, err)
+		}
 	}
 
 	// The failure ratio has reached the configured threshold.
@@ -533,6 +659,15 @@ func TestTransport_OpensWhenFailureRatioReachesThreshold(t *testing.T) {
 	)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Error("expected nil response because circuit is open")
 	}
 
@@ -580,11 +715,22 @@ func TestTransport_RemainsClosedBelowFailureRatioThreshold(t *testing.T) {
 			t.Fatalf("call %d: unexpected error: %v", i, err)
 		}
 
-		if resp == nil || resp.StatusCode != expectedStatus {
-			t.Fatalf("call %d: expected status %d", i, expectedStatus)
+		if resp == nil {
+			t.Fatalf("call %d: expected response, got nil", i)
 		}
 
-		resp.Body.Close()
+		if resp.StatusCode != expectedStatus {
+			t.Errorf(
+				"call %d: expected status %d, got %d",
+				i,
+				expectedStatus,
+				resp.StatusCode,
+			)
+		}
+
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("call %d: failed to close response body: %v", i, err)
+		}
 	}
 
 	if calls != 5 {
@@ -637,6 +783,15 @@ func TestTransport_ContextErrorsDoNotTripCircuit(t *testing.T) {
 			)
 
 			if resp != nil {
+				if resp.Body != nil {
+					if closeErr := resp.Body.Close(); closeErr != nil {
+						t.Errorf(
+							"failed to close unexpected response body: %v",
+							closeErr,
+						)
+					}
+				}
+
 				t.Error("expected nil response")
 			}
 
@@ -660,11 +815,17 @@ func TestTransport_ContextErrorsDoNotTripCircuit(t *testing.T) {
 		t.Fatalf("expected circuit to remain closed, got %v", err)
 	}
 
-	if resp == nil || resp.StatusCode != http.StatusOK {
+	if resp == nil {
 		t.Fatal("expected successful response")
 	}
 
-	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("failed to close response body: %v", err)
+	}
 
 	if calls != 3 {
 		t.Errorf("expected 3 upstream calls, got %d", calls)
@@ -726,7 +887,9 @@ func TestTransport_DefaultConfigUsesDefaultTripThreshold(t *testing.T) {
 			)
 		}
 
-		resp.Body.Close()
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("call %d: failed to close response body: %v", i+1, err)
+		}
 	}
 
 	// After 10 requests, exactly 5 failures have occurred.
@@ -736,6 +899,15 @@ func TestTransport_DefaultConfigUsesDefaultTripThreshold(t *testing.T) {
 	)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Error("expected nil response because circuit should be open")
 	}
 
@@ -805,17 +977,26 @@ func TestTransport_HalfOpenConcurrentRequestsRespectMaxRequests(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if resp == nil || resp.StatusCode != http.StatusInternalServerError {
+	if resp == nil {
 		t.Fatal("expected initial 500 response")
 	}
-	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("expected initial status 500, got %d", resp.StatusCode)
+	}
+
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("failed to close initial response body: %v", err)
+	}
 
 	// Step 2: Wait for the circuit to enter half-open state.
 	time.Sleep(timeout + 30*time.Millisecond)
 
 	type result struct {
-		resp *http.Response
-		err  error
+		statusCode  int
+		hasResponse bool
+		err         error
+		closeErr    error
 	}
 
 	results := make(chan result, workers)
@@ -823,6 +1004,8 @@ func TestTransport_HalfOpenConcurrentRequestsRespectMaxRequests(t *testing.T) {
 	var wg sync.WaitGroup
 
 	// Step 3: Start concurrent requests.
+	// Each goroutine closes its own response body before
+	// sending the result through the channel.
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 
@@ -837,10 +1020,20 @@ func TestTransport_HalfOpenConcurrentRequestsRespectMaxRequests(t *testing.T) {
 				),
 			)
 
-			results <- result{
-				resp: resp,
-				err:  err,
+			item := result{
+				err: err,
 			}
+
+			if resp != nil {
+				item.hasResponse = true
+				item.statusCode = resp.StatusCode
+
+				if resp.Body != nil {
+					item.closeErr = resp.Body.Close()
+				}
+			}
+
+			results <- item
 		}()
 	}
 
@@ -858,15 +1051,25 @@ func TestTransport_HalfOpenConcurrentRequestsRespectMaxRequests(t *testing.T) {
 
 	for rejected < workers-maxRequests {
 		select {
-		case result := <-results:
-			if result.resp != nil {
-				result.resp.Body.Close()
+		case item := <-results:
+			if item.hasResponse {
+				t.Errorf(
+					"expected no response for rejected request, got status %d",
+					item.statusCode,
+				)
 			}
 
-			if !errors.Is(result.err, ErrCircuitOpen) {
+			if item.closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					item.closeErr,
+				)
+			}
+
+			if !errors.Is(item.err, ErrCircuitOpen) {
 				t.Fatalf(
 					"expected ErrCircuitOpen for rejected request, got %v",
-					result.err,
+					item.err,
 				)
 			}
 
@@ -886,25 +1089,30 @@ func TestTransport_HalfOpenConcurrentRequestsRespectMaxRequests(t *testing.T) {
 
 	for i := 0; i < maxRequests; i++ {
 		select {
-		case result := <-results:
-			if result.err != nil {
-				t.Errorf("unexpected probe error: %v", result.err)
+		case item := <-results:
+			if item.err != nil {
+				t.Errorf("unexpected probe error: %v", item.err)
 				continue
 			}
 
-			if result.resp == nil {
+			if !item.hasResponse {
 				t.Error("expected successful probe response")
 				continue
 			}
 
-			if result.resp.StatusCode != http.StatusOK {
+			if item.statusCode != http.StatusOK {
 				t.Errorf(
 					"expected status 200, got %d",
-					result.resp.StatusCode,
+					item.statusCode,
 				)
 			}
 
-			result.resp.Body.Close()
+			if item.closeErr != nil {
+				t.Errorf(
+					"failed to close successful probe response body: %v",
+					item.closeErr,
+				)
+			}
 
 		case <-time.After(time.Second):
 			t.Fatal("half-open probe did not finish")
@@ -950,7 +1158,11 @@ func TestTransport_UsesDefaultTransportWhenNextIsNil(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("failed to close response body: %v", err)
+		}
+	}()
 
 	if resp.StatusCode != http.StatusNoContent {
 		t.Errorf(

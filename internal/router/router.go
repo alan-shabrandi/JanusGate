@@ -79,6 +79,13 @@ func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 			return fmt.Errorf("route %s has empty path_prefix", route.ID)
 		}
 
+		if route.RequiresAuth && r.tokenMgr == nil {
+			return fmt.Errorf(
+				"route %s requires authentication but token manager is nil",
+				route.ID,
+			)
+		}
+
 		if route.MatchType == "" {
 			route.MatchType = "prefix"
 		}
@@ -202,14 +209,22 @@ func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 		}
 
 		if route.RequiresAuth {
-			if r.tokenMgr == nil {
-				slog.Error("Route requires authentication but TokenManager is nil", "route_id", route.ID)
-			} else {
-				pipeline = pipeline.Use(middleware.Authenticate(r.tokenMgr))
-				slog.Info("Route loaded [PRIVATE]", "id", route.ID, "path", route.PathPrefix, "upstreams_count", len(route.Upstreams), "lb_strategy", route.LBStrategy)
-			}
+			pipeline = pipeline.Use(middleware.Authenticate(r.tokenMgr))
+			slog.Info(
+				"Route loaded [PRIVATE]",
+				"id", route.ID,
+				"path", route.PathPrefix,
+				"upstreams_count", len(route.Upstreams),
+				"lb_strategy", route.LBStrategy,
+			)
 		} else {
-			slog.Info("Route loaded [PUBLIC]", "id", route.ID, "path", route.PathPrefix, "upstreams_count", len(route.Upstreams), "lb_strategy", route.LBStrategy)
+			slog.Info(
+				"Route loaded [PUBLIC]",
+				"id", route.ID,
+				"path", route.PathPrefix,
+				"upstreams_count", len(route.Upstreams),
+				"lb_strategy", route.LBStrategy,
+			)
 		}
 
 		finalHandler := pipeline.Then(dynamicHandler)

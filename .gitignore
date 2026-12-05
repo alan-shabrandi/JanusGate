@@ -237,3 +237,8 @@ project_context.txt
 
 bigfiles.sh
 tree.sh
+
+# Go test and coverage artifacts
+*.out
+coverage*.out
+coverage.html

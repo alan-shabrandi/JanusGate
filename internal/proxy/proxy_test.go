@@ -91,7 +91,16 @@ func TestNewProxy_ForwardsAndRewritesRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request through proxy failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close proxy response body: %v",
+					closeErr,
+				)
+			}
+		}
+	}()
 
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {

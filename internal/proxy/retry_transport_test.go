@@ -96,7 +96,13 @@ func TestRetryTransport_RetriesTransportError(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	defer resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf("failed to close response body: %v", closeErr)
+			}
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected status 200, got %d", resp.StatusCode)
@@ -156,7 +162,13 @@ func TestRetryTransport_Retries5xxAndClosesPreviousResponse(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	defer resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf("failed to close response body: %v", closeErr)
+			}
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected status 200, got %d", resp.StatusCode)
@@ -224,7 +236,13 @@ func TestRetryTransport_DoesNotRetryNonIdempotentMethods(t *testing.T) {
 				t.Fatal("expected response, got nil")
 			}
 
-			defer resp.Body.Close()
+			defer func() {
+				if resp.Body != nil {
+					if closeErr := resp.Body.Close(); closeErr != nil {
+						t.Errorf("failed to close response body: %v", closeErr)
+					}
+				}
+			}()
 
 			if resp.StatusCode != http.StatusInternalServerError {
 				t.Errorf(
@@ -265,6 +283,15 @@ func TestRetryTransport_DoesNotRetryWhenCircuitIsOpen(t *testing.T) {
 	resp, err := transport.RoundTrip(req)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Errorf("expected nil response, got %v", resp)
 	}
 
@@ -307,6 +334,15 @@ func TestRetryTransport_DoesNotRetryNonReplayableBody(t *testing.T) {
 	resp, err := transport.RoundTrip(req)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Errorf("expected nil response, got %v", resp)
 	}
 
@@ -378,7 +414,13 @@ func TestRetryTransport_ReplaysRequestBody(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	defer resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf("failed to close response body: %v", closeErr)
+			}
+		}
+	}()
 
 	if calls != 2 {
 		t.Errorf("expected 2 attempts, got %d", calls)
@@ -434,6 +476,15 @@ func TestRetryTransport_StopsWhenContextIsCanceled(t *testing.T) {
 	resp, err := transport.RoundTrip(req)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Errorf("expected nil response, got %v", resp)
 	}
 
@@ -471,6 +522,15 @@ func TestRetryTransport_DoesNotRetryWhenAttemptsIsZero(t *testing.T) {
 	resp, err := transport.RoundTrip(req)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Errorf("expected nil response, got %v", resp)
 	}
 
@@ -513,6 +573,15 @@ func TestRetryTransport_GetBodyError(t *testing.T) {
 	resp, err := transport.RoundTrip(req)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Errorf("expected nil response, got %v", resp)
 	}
 
@@ -586,6 +655,15 @@ func TestRetryTransport_StopsAfterConfiguredAttemptsOnTransportError(t *testing.
 	resp, err := transport.RoundTrip(req)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Errorf("expected nil response, got %v", resp)
 	}
 
@@ -650,6 +728,14 @@ func TestRetryTransport_StopsAfterConfiguredAttemptsOn5xx(t *testing.T) {
 		t.Fatal("expected final response, got nil")
 	}
 
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf("failed to close final response body: %v", closeErr)
+			}
+		}
+	}()
+
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf(
 			"expected status 503, got %d",
@@ -666,7 +752,11 @@ func TestRetryTransport_StopsAfterConfiguredAttemptsOn5xx(t *testing.T) {
 	}
 
 	if len(bodies) != maxRetries+1 {
-		t.Fatalf("expected %d response bodies, got %d", maxRetries+1, len(bodies))
+		t.Fatalf(
+			"expected %d response bodies, got %d",
+			maxRetries+1,
+			len(bodies),
+		)
 	}
 
 	for i := 0; i < maxRetries; i++ {
@@ -678,8 +768,6 @@ func TestRetryTransport_StopsAfterConfiguredAttemptsOn5xx(t *testing.T) {
 	if bodies[maxRetries].closed {
 		t.Error("final response body must remain open for the caller")
 	}
-
-	resp.Body.Close()
 }
 
 func TestRetryTransport_DoesNotRetryNon5xxResponses(t *testing.T) {
@@ -755,7 +843,11 @@ func TestRetryTransport_DoesNotRetryNon5xxResponses(t *testing.T) {
 				t.Errorf("expected 1 attempt, got %d", calls)
 			}
 
-			resp.Body.Close()
+			if resp.Body != nil {
+				if closeErr := resp.Body.Close(); closeErr != nil {
+					t.Errorf("failed to close response body: %v", closeErr)
+				}
+			}
 		})
 	}
 }
@@ -913,10 +1005,9 @@ func TestRetryTransport_ClosesOriginalRequestBody(t *testing.T) {
 		func(req *http.Request) (*http.Response, error) {
 			calls++
 
-			// Simulate the RoundTripper contract:
-			// every request body passed to the base transport
-			// must be closed.
-			defer req.Body.Close()
+			defer func() {
+				_ = req.Body.Close()
+			}()
 
 			body, err := io.ReadAll(req.Body)
 			if err != nil {
@@ -974,7 +1065,13 @@ func TestRetryTransport_ClosesOriginalRequestBody(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf("failed to close response body: %v", closeErr)
+			}
+		}
+	}()
 
 	if calls != 2 {
 		t.Errorf("expected 2 attempts, got %d", calls)
@@ -1022,7 +1119,13 @@ func TestRetryTransport_NilBaseUsesDefaultTransport(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	defer resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf("failed to close response body: %v", closeErr)
+			}
+		}
+	}()
 
 	if resp.StatusCode != http.StatusNoContent {
 		t.Errorf(
@@ -1067,6 +1170,12 @@ func TestRetryTransport_ClosesOriginalBodyWhenGetBodyFails(t *testing.T) {
 	resp, err := transport.RoundTrip(req)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf("failed to close unexpected response body: %v", closeErr)
+			}
+		}
+
 		t.Errorf("expected nil response, got %v", resp)
 	}
 

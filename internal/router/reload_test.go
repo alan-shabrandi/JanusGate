@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"janusgate/internal/config"
+	"janusgate/internal/upstream"
 )
 
 func TestRouter_LoadRoutesReplacesExistingRoutes(t *testing.T) {
@@ -264,5 +265,225 @@ func TestRouter_ConcurrentRequestsDuringReload(t *testing.T) {
 
 	for err := range errorsCh {
 		t.Error(err)
+	}
+}
+
+func TestRouter_SkipsRoutesWithoutUpstreams(t *testing.T) {
+	router := &memoryRouter{}
+
+	route := newRouterTestRoute(
+		"empty-upstream-route",
+		"/empty",
+		"prefix",
+		"http://127.0.0.1:8081",
+	)
+
+	route.Upstreams = nil
+
+	err := router.LoadRoutes([]config.RouteConfig{route})
+	if err != nil {
+		t.Fatalf("LoadRoutes returned unexpected error: %v", err)
+	}
+
+	routes := router.routes.Load()
+	if routes == nil {
+		t.Fatal("expected routing table to be initialized")
+	}
+
+	if len(*routes) != 0 {
+		t.Fatalf("expected 0 routes, got %d", len(*routes))
+	}
+}
+
+func TestRouter_DefaultsEmptyMatchTypeToPrefix(t *testing.T) {
+	router := &memoryRouter{}
+
+	route := newRouterTestRoute(
+		"default-match-route",
+		"/api",
+		"",
+		"http://127.0.0.1:8081",
+	)
+
+	route.MatchType = ""
+
+	err := router.LoadRoutes([]config.RouteConfig{route})
+	if err != nil {
+		t.Fatalf("LoadRoutes returned unexpected error: %v", err)
+	}
+
+	routes := router.routes.Load()
+	if routes == nil || len(*routes) != 1 {
+		t.Fatal("expected exactly one loaded route")
+	}
+
+	if (*routes)[0].config.MatchType != "prefix" {
+		t.Fatalf(
+			"expected MatchType to be prefix, got %q",
+			(*routes)[0].config.MatchType,
+		)
+	}
+}
+
+func TestRouter_PreservesRoutesWhenUpstreamProxyCreationFails(t *testing.T) {
+	router := &memoryRouter{}
+
+	validRoute := newRouterTestRoute(
+		"valid-route",
+		"/valid",
+		"prefix",
+		"http://127.0.0.1:8081",
+	)
+
+	if err := router.LoadRoutes([]config.RouteConfig{validRoute}); err != nil {
+		t.Fatalf("failed to load valid route: %v", err)
+	}
+
+	previousRoutes := router.routes.Load()
+	if previousRoutes == nil || len(*previousRoutes) != 1 {
+		t.Fatal("expected one previously loaded route")
+	}
+
+	invalidRoute := newRouterTestRoute(
+		"invalid-route",
+		"/invalid",
+		"prefix",
+		"://invalid-url",
+	)
+
+	err := router.LoadRoutes([]config.RouteConfig{invalidRoute})
+	if err == nil {
+		t.Fatal("expected error for invalid upstream URL")
+	}
+
+	currentRoutes := router.routes.Load()
+	if currentRoutes != previousRoutes {
+		t.Fatal("routing table changed after proxy creation failure")
+	}
+
+	if len(*currentRoutes) != 1 || (*currentRoutes)[0].config.ID != "valid-route" {
+		t.Fatal("previous valid route was not preserved")
+	}
+}
+
+func TestRouter_RegistersUpstreamsInRegistry(t *testing.T) {
+	registry := upstream.NewRegistry()
+	router := &memoryRouter{
+		registry: registry,
+	}
+
+	route := newRouterTestRoute(
+		"registry-route",
+		"/api",
+		"prefix",
+		"http://127.0.0.1:8081",
+	)
+
+	route.Upstreams = append(route.Upstreams, config.UpstreamConfig{
+		URL:    "http://127.0.0.1:8082",
+		Weight: 3,
+	})
+
+	route.Upstreams[0].Weight = 2
+
+	err := router.LoadRoutes([]config.RouteConfig{route})
+	if err != nil {
+		t.Fatalf("LoadRoutes returned unexpected error: %v", err)
+	}
+
+	servers := registry.GetServers("registry-route")
+	if len(servers) != 2 {
+		t.Fatalf("expected 2 registered upstreams, got %d", len(servers))
+	}
+
+	statuses := registry.GetAllStatuses()
+
+	expected := map[string]int{
+		"http://127.0.0.1:8081": 2,
+		"http://127.0.0.1:8082": 3,
+	}
+
+	for url, weight := range expected {
+		status, ok := statuses[url]
+		if !ok {
+			t.Errorf("upstream %s was not registered", url)
+			continue
+		}
+
+		if status.Weight != weight {
+			t.Errorf(
+				"upstream %s: expected weight %d, got %d",
+				url,
+				weight,
+				status.Weight,
+			)
+		}
+
+		if !status.IsHealthy {
+			t.Errorf("upstream %s should initially be healthy", url)
+		}
+	}
+}
+
+func TestRouter_RegistersInvalidUpstreamWeightAsDefault(t *testing.T) {
+	registry := upstream.NewRegistry()
+	router := &memoryRouter{
+		registry: registry,
+	}
+
+	route := newRouterTestRoute(
+		"default-weight-route",
+		"/api",
+		"prefix",
+		"http://127.0.0.1:8081",
+	)
+
+	route.Upstreams[0].Weight = 0
+
+	err := router.LoadRoutes([]config.RouteConfig{route})
+	if err != nil {
+		t.Fatalf("LoadRoutes returned unexpected error: %v", err)
+	}
+
+	servers := registry.GetServers("default-weight-route")
+	if len(servers) != 1 {
+		t.Fatalf("expected 1 registered upstream, got %d", len(servers))
+	}
+
+	if servers[0].Weight != 1 {
+		t.Fatalf("expected default weight 1, got %d", servers[0].Weight)
+	}
+}
+
+func TestNewRouter_ReturnsInitializingRouterWhenInitialLoadFails(t *testing.T) {
+	invalidRoute := newRouterTestRoute(
+		"invalid-route",
+		"/invalid",
+		"prefix",
+		"://invalid-url",
+	)
+
+	router := NewRouter(
+		[]config.RouteConfig{invalidRoute},
+		nil,
+		nil,
+		nil,
+	)
+
+	if router == nil {
+		t.Fatal("expected NewRouter to return a router")
+	}
+
+	recorder := performRouterRequest(
+		router,
+		"GET",
+		"/invalid",
+	)
+
+	if recorder.Code != 503 {
+		t.Fatalf(
+			"expected status 503, got %d",
+			recorder.Code,
+		)
 	}
 }

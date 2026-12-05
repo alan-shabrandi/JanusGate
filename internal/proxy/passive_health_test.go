@@ -64,6 +64,15 @@ func TestPassiveHealthTransport_RoundTripErrorMarksServerUnhealthy(t *testing.T)
 	resp, err := transport.RoundTrip(req)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Errorf("expected nil response, got %v", resp)
 	}
 
@@ -123,7 +132,16 @@ func TestPassiveHealthTransport_ServerErrorMarksServerUnhealthy(t *testing.T) {
 				t.Fatal("expected response, got nil")
 			}
 
-			defer resp.Body.Close()
+			defer func() {
+				if resp.Body != nil {
+					if closeErr := resp.Body.Close(); closeErr != nil {
+						t.Errorf(
+							"failed to close response body: %v",
+							closeErr,
+						)
+					}
+				}
+			}()
 
 			if resp.StatusCode != tt.statusCode {
 				t.Errorf(
@@ -187,7 +205,16 @@ func TestPassiveHealthTransport_SuccessMarksServerHealthy(t *testing.T) {
 				t.Fatal("expected response, got nil")
 			}
 
-			defer resp.Body.Close()
+			defer func() {
+				if resp.Body != nil {
+					if closeErr := resp.Body.Close(); closeErr != nil {
+						t.Errorf(
+							"failed to close response body: %v",
+							closeErr,
+						)
+					}
+				}
+			}()
 
 			if !reg.IsHealthy(targetURL) {
 				t.Error("expected upstream to be marked healthy")
@@ -247,7 +274,16 @@ func TestPassiveHealthTransport_ClientErrorPreservesHealth(t *testing.T) {
 				t.Fatal("expected response, got nil")
 			}
 
-			defer resp.Body.Close()
+			defer func() {
+				if resp.Body != nil {
+					if closeErr := resp.Body.Close(); closeErr != nil {
+						t.Errorf(
+							"failed to close response body: %v",
+							closeErr,
+						)
+					}
+				}
+			}()
 
 			if got := reg.IsHealthy(targetURL); got != tt.initialHealth {
 				t.Errorf(
@@ -284,6 +320,12 @@ func TestPassiveHealthTransport_NilRegistryPassesThrough(t *testing.T) {
 	resp, err := transport.RoundTrip(req)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf("failed to close unexpected response body: %v", closeErr)
+			}
+		}
+
 		t.Errorf("expected nil response, got %v", resp)
 	}
 
@@ -320,7 +362,16 @@ func TestPassiveHealthTransport_NilBaseUsesDefaultTransport(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	defer resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close response body: %v",
+					closeErr,
+				)
+			}
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf(

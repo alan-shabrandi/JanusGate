@@ -79,7 +79,7 @@ func Init(reg prometheus.Registerer) *Metrics {
 
 func Get() *Metrics {
 	if globalMetrics == nil {
-		return Init(prometheus.DefaultRegisterer)
+		return Init(nil)
 	}
 	return globalMetrics
 }

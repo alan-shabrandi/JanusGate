@@ -3,7 +3,6 @@ package proxy
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,10 +12,22 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-func TestTracingTransport_InjectsTraceContext(t *testing.T) {
+// setTracingTestPropagator configures and restores the global propagator.
+func setTracingTestPropagator(t *testing.T) {
+	t.Helper()
+
 	previousPropagator := otel.GetTextMapPropagator()
+
 	otel.SetTextMapPropagator(propagation.TraceContext{})
-	defer otel.SetTextMapPropagator(previousPropagator)
+
+	t.Cleanup(func() {
+		otel.SetTextMapPropagator(previousPropagator)
+	})
+}
+
+// newTracingTestContext creates a context containing a valid sampled span.
+func newTracingTestContext(t *testing.T) context.Context {
+	t.Helper()
 
 	traceID, err := trace.TraceIDFromHex(
 		"4bf92f3577b34da6a3ce929d0e0e4736",
@@ -38,10 +49,29 @@ func TestTracingTransport_InjectsTraceContext(t *testing.T) {
 		},
 	)
 
-	ctx := trace.ContextWithSpanContext(
+	return trace.ContextWithSpanContext(
 		context.Background(),
 		spanContext,
 	)
+}
+
+// newTracingTestResponse creates a minimal HTTP response for transport tests.
+func newTracingTestResponse(
+	req *http.Request,
+	statusCode int,
+) *http.Response {
+	return &http.Response{
+		StatusCode: statusCode,
+		Header:     make(http.Header),
+		Body:       http.NoBody,
+		Request:    req,
+	}
+}
+
+func TestTracingTransport_InjectsTraceContext(t *testing.T) {
+	setTracingTestPropagator(t)
+
+	ctx := newTracingTestContext(t)
 
 	var receivedTraceparent string
 
@@ -49,12 +79,10 @@ func TestTracingTransport_InjectsTraceContext(t *testing.T) {
 		func(req *http.Request) (*http.Response, error) {
 			receivedTraceparent = req.Header.Get("traceparent")
 
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     make(http.Header),
-				Body:       io.NopCloser(http.NoBody),
-				Request:    req,
-			}, nil
+			return newTracingTestResponse(
+				req,
+				http.StatusOK,
+			), nil
 		},
 	)
 
@@ -76,7 +104,16 @@ func TestTracingTransport_InjectsTraceContext(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close response body: %v",
+					closeErr,
+				)
+			}
+		}
+	}()
 
 	expected := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
@@ -90,28 +127,9 @@ func TestTracingTransport_InjectsTraceContext(t *testing.T) {
 }
 
 func TestTracingTransport_DoesNotModifyOriginalRequest(t *testing.T) {
-	previousPropagator := otel.GetTextMapPropagator()
-	otel.SetTextMapPropagator(propagation.TraceContext{})
-	defer otel.SetTextMapPropagator(previousPropagator)
+	setTracingTestPropagator(t)
 
-	traceID, _ := trace.TraceIDFromHex(
-		"4bf92f3577b34da6a3ce929d0e0e4736",
-	)
-
-	spanID, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
-
-	spanContext := trace.NewSpanContext(
-		trace.SpanContextConfig{
-			TraceID:    traceID,
-			SpanID:     spanID,
-			TraceFlags: trace.FlagsSampled,
-		},
-	)
-
-	ctx := trace.ContextWithSpanContext(
-		context.Background(),
-		spanContext,
-	)
+	ctx := newTracingTestContext(t)
 
 	var receivedClone bool
 
@@ -121,12 +139,10 @@ func TestTracingTransport_DoesNotModifyOriginalRequest(t *testing.T) {
 		func(req *http.Request) (*http.Response, error) {
 			receivedClone = req != originalRequest
 
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     make(http.Header),
-				Body:       io.NopCloser(http.NoBody),
-				Request:    req,
-			}, nil
+			return newTracingTestResponse(
+				req,
+				http.StatusOK,
+			), nil
 		},
 	)
 
@@ -148,7 +164,16 @@ func TestTracingTransport_DoesNotModifyOriginalRequest(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close response body: %v",
+					closeErr,
+				)
+			}
+		}
+	}()
 
 	if !receivedClone {
 		t.Error("expected transport to receive a cloned request")
@@ -166,12 +191,10 @@ func TestTracingTransport_PreservesExistingHeaders(t *testing.T) {
 		func(req *http.Request) (*http.Response, error) {
 			receivedHeader = req.Header.Get("X-Custom-Header")
 
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     make(http.Header),
-				Body:       io.NopCloser(http.NoBody),
-				Request:    req,
-			}, nil
+			return newTracingTestResponse(
+				req,
+				http.StatusOK,
+			), nil
 		},
 	)
 
@@ -195,7 +218,16 @@ func TestTracingTransport_PreservesExistingHeaders(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close response body: %v",
+					closeErr,
+				)
+			}
+		}
+	}()
 
 	if receivedHeader != "janusgate-test" {
 		t.Errorf(
@@ -230,6 +262,15 @@ func TestTracingTransport_PropagatesBaseError(t *testing.T) {
 	resp, err := transport.RoundTrip(req)
 
 	if resp != nil {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close unexpected response body: %v",
+					closeErr,
+				)
+			}
+		}
+
 		t.Errorf("expected nil response, got %v", resp)
 	}
 
@@ -271,7 +312,16 @@ func TestTracingTransport_NilBaseUsesDefaultTransport(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	defer resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close response body: %v",
+					closeErr,
+				)
+			}
+		}
+	}()
 
 	if resp.StatusCode != http.StatusNoContent {
 		t.Errorf(
@@ -306,12 +356,10 @@ func TestTracingTransport_PreservesRequestContext(t *testing.T) {
 				)
 			}
 
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     make(http.Header),
-				Body:       io.NopCloser(http.NoBody),
-				Request:    req,
-			}, nil
+			return newTracingTestResponse(
+				req,
+				http.StatusOK,
+			), nil
 		},
 	)
 
@@ -333,5 +381,14 @@ func TestTracingTransport_PreservesRequestContext(t *testing.T) {
 		t.Fatal("expected response, got nil")
 	}
 
-	resp.Body.Close()
+	defer func() {
+		if resp.Body != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Errorf(
+					"failed to close response body: %v",
+					closeErr,
+				)
+			}
+		}
+	}()
 }

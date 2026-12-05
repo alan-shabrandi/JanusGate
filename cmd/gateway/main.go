@@ -22,13 +22,17 @@ import (
 	"janusgate/internal/upstream"
 )
 
-// initializeRateLimiter creates a lazy Redis limiter.
-// Redis is connected only when at least one route requires rate limiting.
-func initializeRateLimiter(
+type rateLimiterInitializer interface {
+	EnsureInitialized() error
+	Close() error
+}
+
+func initializeRateLimiterWithFactory[T rateLimiterInitializer](
 	redisCfg config.RedisConfig,
 	routes []config.RouteConfig,
-) (*ratelimit.LazyRedisLimiter, error) {
-	limiter := ratelimit.NewLazyRedisLimiter(redisCfg)
+	newLimiter func(config.RedisConfig) T,
+) (T, error) {
+	limiter := newLimiter(redisCfg)
 
 	if !config.HasEnabledRateLimit(routes) {
 		return limiter, nil
@@ -36,7 +40,9 @@ func initializeRateLimiter(
 
 	if err := limiter.EnsureInitialized(); err != nil {
 		_ = limiter.Close()
-		return nil, fmt.Errorf(
+
+		var zero T
+		return zero, fmt.Errorf(
 			"failed to initialize Redis rate limiter: %w",
 			err,
 		)
@@ -45,6 +51,16 @@ func initializeRateLimiter(
 	return limiter, nil
 }
 
+func initializeRateLimiter(
+	redisCfg config.RedisConfig,
+	routes []config.RouteConfig,
+) (*ratelimit.LazyRedisLimiter, error) {
+	return initializeRateLimiterWithFactory(
+		redisCfg,
+		routes,
+		ratelimit.NewLazyRedisLimiter,
+	)
+}
 func main() {
 	configPath := flag.String(
 		"config",

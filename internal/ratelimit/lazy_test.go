@@ -12,6 +12,8 @@ import (
 type mockRateLimiter struct {
 	allowCalls int
 	closeCalls int
+	allowErr   error
+	closeErr   error
 }
 
 func (m *mockRateLimiter) Allow(
@@ -21,14 +23,13 @@ func (m *mockRateLimiter) Allow(
 	window time.Duration,
 ) (bool, int, error) {
 	m.allowCalls++
-	return true, limit - 1, nil
+	return true, limit - 1, m.allowErr
 }
 
 func (m *mockRateLimiter) Close() error {
 	m.closeCalls++
-	return nil
+	return m.closeErr
 }
-
 func TestLazyRedisLimiterInitialization(t *testing.T) {
 	factoryCalls := 0
 	mock := &mockRateLimiter{}
@@ -162,5 +163,111 @@ func TestLazyRedisLimiterCloseBeforeInitialization(t *testing.T) {
 
 	if factoryCalls != 0 {
 		t.Fatal("factory must not be called after close")
+	}
+}
+
+func TestLazyRedisLimiterNilFactory(t *testing.T) {
+	limiter := newLazyRedisLimiter(config.RedisConfig{}, nil)
+
+	err := limiter.EnsureInitialized()
+	if err == nil || err.Error() != "redis limiter factory is nil" {
+		t.Fatalf("expected nil factory error, got: %v", err)
+	}
+}
+
+func TestLazyRedisLimiterFactoryReturnsNil(t *testing.T) {
+	limiter := newLazyRedisLimiter(
+		config.RedisConfig{},
+		func(config.RedisConfig) (RateLimiter, error) {
+			return nil, nil
+		},
+	)
+
+	err := limiter.EnsureInitialized()
+	if err == nil || err.Error() != "redis limiter factory returned nil" {
+		t.Fatalf("expected nil limiter error, got: %v", err)
+	}
+}
+
+func TestLazyRedisLimiterAllowAfterClose(t *testing.T) {
+	mock := &mockRateLimiter{}
+	limiter := newLazyRedisLimiter(
+		config.RedisConfig{},
+		func(config.RedisConfig) (RateLimiter, error) {
+			return mock, nil
+		},
+	)
+
+	if err := limiter.EnsureInitialized(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := limiter.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	allowed, remaining, err := limiter.Allow(
+		context.Background(), "test", 10, time.Second,
+	)
+
+	if err == nil {
+		t.Fatal("expected error after Close")
+	}
+	if allowed || remaining != 0 {
+		t.Fatalf("unexpected result: allowed=%v remaining=%d", allowed, remaining)
+	}
+	if mock.allowCalls != 0 {
+		t.Fatal("underlying limiter must not be called after Close")
+	}
+}
+
+func TestLazyRedisLimiterCloseError(t *testing.T) {
+	closeErr := errors.New("close failed")
+	mock := &mockRateLimiter{closeErr: closeErr}
+
+	limiter := newLazyRedisLimiter(
+		config.RedisConfig{},
+		func(config.RedisConfig) (RateLimiter, error) {
+			return mock, nil
+		},
+	)
+
+	if err := limiter.EnsureInitialized(); err != nil {
+		t.Fatal(err)
+	}
+
+	err := limiter.Close()
+	if !errors.Is(err, closeErr) {
+		t.Fatalf("expected close error %v, got %v", closeErr, err)
+	}
+
+	if mock.closeCalls != 1 {
+		t.Fatalf("Close called %d times, expected 1", mock.closeCalls)
+	}
+}
+
+func TestNewLazyRedisLimiter(t *testing.T) {
+	cfg := config.RedisConfig{
+		Addr: "localhost:6379",
+		DB:   2,
+	}
+
+	limiter := NewLazyRedisLimiter(cfg)
+
+	if limiter == nil {
+		t.Fatal("expected non-nil limiter")
+	}
+
+	if limiter.factory == nil {
+		t.Fatal("expected non-nil factory")
+	}
+
+	if limiter.cfg != cfg {
+		t.Fatalf("unexpected config: got %+v, want %+v", limiter.cfg, cfg)
+	}
+
+	// Close before initialization avoids requiring a Redis server.
+	if err := limiter.Close(); err != nil {
+		t.Fatalf("unexpected Close error: %v", err)
 	}
 }

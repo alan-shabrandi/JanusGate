@@ -35,10 +35,11 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
 		return t.base.RoundTrip(req)
 	}
-	// Close the original request body after retries.
-	// Each retry uses a separately recreated body through GetBody.
 	if req.Body != nil {
-		defer req.Body.Close()
+		defer func() {
+			// Closing the original request body is best-effort.
+			_ = req.Body.Close()
+		}()
 	}
 	var resp *http.Response
 	var err error
