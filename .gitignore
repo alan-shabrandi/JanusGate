@@ -242,3 +242,5 @@ tree.sh
 *.out
 coverage*.out
 coverage.html
+coverage-all.out
+*.coverprofile
