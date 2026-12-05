@@ -108,7 +108,6 @@ func setStaticDefaults(v *viper.Viper) {
 	v.SetDefault("redis.addr", "localhost:6379")
 	v.SetDefault("redis.password", "")
 	v.SetDefault("redis.db", 0)
-	v.SetDefault("auth.jwt_secret", "janusgate-default-secret-key-change-in-production")
 	v.SetDefault("auth.token_expiry", 15*time.Minute)
 }
 
@@ -141,8 +140,13 @@ func applyDynamicDefaults(cfg *Config) {
 }
 
 func validateConfig(cfg *Config) error {
-	if len(cfg.Auth.JWTSecret) < 32 {
-		return fmt.Errorf("auth.jwt_secret must be at least 32 characters long, got %d", len(cfg.Auth.JWTSecret))
+	if AnyRouteRequiresAuth(cfg.Routes) {
+		if len(cfg.Auth.JWTSecret) < 32 {
+			return fmt.Errorf("auth.jwt_secret (set it via JANUS_AUTH_JWT_SECRET) must be at least 32 characters long when a route sets requires_auth, got %d", len(cfg.Auth.JWTSecret))
+		}
+		if _, insecure := knownInsecureSecrets[cfg.Auth.JWTSecret]; insecure {
+			return errors.New("auth.jwt_secret is a publicly known example value; generate a new secret")
+		}
 	}
 
 	if cfg.Server.Port <= 0 || cfg.Server.Port > 65535 {
@@ -203,6 +207,10 @@ func parseConfig(configPath string) (*Config, *viper.Viper, error) {
 	v.SetEnvPrefix("JANUS")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
+	// AutomaticEnv only resolves keys Viper already knows about, so bind the secret explicitly.
+	if err := v.BindEnv("auth.jwt_secret", "JANUS_AUTH_JWT_SECRET"); err != nil {
+		return nil, nil, fmt.Errorf("failed to bind JANUS_AUTH_JWT_SECRET: %w", err)
+	}
 
 	setStaticDefaults(v)
 
@@ -225,4 +233,20 @@ func parseConfig(configPath string) (*Config, *viper.Viper, error) {
 	}
 
 	return &cfg, v, nil
+}
+
+// AnyRouteRequiresAuth reports whether at least one route enables JWT authentication.
+func AnyRouteRequiresAuth(routes []RouteConfig) bool {
+	for _, route := range routes {
+		if route.RequiresAuth {
+			return true
+		}
+	}
+	return false
+}
+
+// knownInsecureSecrets lists example secrets that were published in this repository.
+var knownInsecureSecrets = map[string]struct{}{
+	"janusgate-default-secret-key-change-in-production": {},
+	"super-secret-key-janusgate-32bytes!!":              {},
 }

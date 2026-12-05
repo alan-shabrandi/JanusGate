@@ -6,8 +6,8 @@ redis:
   password: ""
   db: 0
 
-auth:
-  jwt_secret: "super-secret-key-janusgate-32bytes!!"
+# JWT secret: set JANUS_AUTH_JWT_SECRET (at least 32 characters).
+# It is only required when a route sets requires_auth: true.
 
 routes:
   - id: "user-service"

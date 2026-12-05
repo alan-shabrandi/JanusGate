@@ -122,11 +122,16 @@ func main() {
 	healthChecker.RegisterRoutesUpstreams(cfg.Routes)
 	healthChecker.Start(ctx)
 
-	// Initialize JWT manager.
-	jwtMgr, err := auth.NewJWTManager(cfg.Auth.JWTSecret, "")
-	if err != nil {
-		slog.Error("Failed to initialize JWT Manager", "error", err)
-		os.Exit(1)
+	// Initialize the JWT manager only when a route requires authentication.
+	// The variable stays an interface so that "no manager" is a true nil.
+	var jwtMgr auth.TokenManager
+	if config.AnyRouteRequiresAuth(cfg.Routes) {
+		mgr, err := auth.NewJWTManager(cfg.Auth.JWTSecret, "")
+		if err != nil {
+			slog.Error("Failed to initialize JWT Manager", "error", err)
+			os.Exit(1)
+		}
+		jwtMgr = mgr
 	}
 
 	// Initialize Redis only if rate limiting is enabled.
