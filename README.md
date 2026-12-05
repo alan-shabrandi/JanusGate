@@ -1,6 +1,10 @@
 # JanusGate
 
 <p align="center">
+  <img src="assets/janusgate-banner.png" alt="JanusGate" width="720"/>
+</p>
+
+<p align="center">
   <strong>A stateless, high-performance API gateway and reverse proxy written in Go</strong>
 </p>
 
@@ -15,6 +19,9 @@
   </a>
   <img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27+"/>
   <img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="MIT License"/>
+  <a href="https://codecov.io/gh/alan-shabrandi/JanusGate">
+    <img src="https://codecov.io/gh/alan-shabrandi/JanusGate/graph/badge.svg" alt="Coverage"/>
+  </a>
 </p>
 
 <p align="center">
@@ -86,16 +93,16 @@ flowchart LR
 
 ## Design Decisions & Trade-offs
 
-| Decision                                          | Why                                                                                                                                  | Trade-off                                                                                                                              |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Stateless gateway, shared state in Redis**      | Any replica can serve any request, so the gateway scales horizontally                                                                | Redis is initialized only when at least one route enables rate limiting. Once initialized, the connection remains open until shutdown. |
-| **Rate limiter as one atomic Redis Lua script**   | Check-and-update happens in a single round trip, so replicas cannot race each other                                                  | One extra network hop per rate-limited request                                                                                         |
-| **Fail-open when the limiter errors**             | An outage in Redis does not take the API down: the error is logged and the request proceeds                                          | Limits are not enforced while Redis is unavailable                                                                                     |
-| **Per-route middleware pipelines**                | A route pays only for what it uses: the limiter and JWT check are added only when configured                                         | Pipelines are rebuilt on every config reload                                                                                           |
-| **Rate limit runs before JWT validation**         | Excess traffic is rejected cheaply, before any token verification                                                                    | Limits cannot be keyed on the authenticated identity                                                                                   |
-| **`atomic.Pointer` for config and routing table** | Request handlers read the active snapshot without locks, so reloads never block traffic                                              | The whole table is replaced as a snapshot instead of being patched in place                                                            |
-| **Idempotent-only retries**                       | Only `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and `TRACE` are retried, so state-changing calls such as `POST` are never duplicated | Failed `POST` and `PATCH` requests are never retried automatically                                                                     |
-| **JWT secret from the environment, required only for authenticated routes** | No secret lives in the repository, and a gateway without protected routes needs none | Turning authentication on for a running gateway requires a restart |
+| Decision                                                                    | Why                                                                                                                                  | Trade-off                                                                                                                              |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Stateless gateway, shared state in Redis**                                | Any replica can serve any request, so the gateway scales horizontally                                                                | Redis is initialized only when at least one route enables rate limiting. Once initialized, the connection remains open until shutdown. |
+| **Rate limiter as one atomic Redis Lua script**                             | Check-and-update happens in a single round trip, so replicas cannot race each other                                                  | One extra network hop per rate-limited request                                                                                         |
+| **Fail-open when the limiter errors**                                       | An outage in Redis does not take the API down: the error is logged and the request proceeds                                          | Limits are not enforced while Redis is unavailable                                                                                     |
+| **Per-route middleware pipelines**                                          | A route pays only for what it uses: the limiter and JWT check are added only when configured                                         | Pipelines are rebuilt on every config reload                                                                                           |
+| **Rate limit runs before JWT validation**                                   | Excess traffic is rejected cheaply, before any token verification                                                                    | Limits cannot be keyed on the authenticated identity                                                                                   |
+| **`atomic.Pointer` for config and routing table**                           | Request handlers read the active snapshot without locks, so reloads never block traffic                                              | The whole table is replaced as a snapshot instead of being patched in place                                                            |
+| **Idempotent-only retries**                                                 | Only `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and `TRACE` are retried, so state-changing calls such as `POST` are never duplicated | Failed `POST` and `PATCH` requests are never retried automatically                                                                     |
+| **JWT secret from the environment, required only for authenticated routes** | No secret lives in the repository, and a gateway without protected routes needs none                                                 | Turning authentication on for a running gateway requires a restart                                                                     |
 
 ## Quick Start
 
@@ -223,16 +230,16 @@ Two scenarios, each run directly against an upstream (baseline) and through the 
 
 ## Resilience
 
-| Situation                                     | Behavior                                                                   |
-| --------------------------------------------- | -------------------------------------------------------------------------- |
-| Rate limit exceeded                           | `429 Too Many Requests`                                                    |
-| Missing or invalid JWT on a protected route   | `401 Unauthorized`                                                         |
-| Upstream error or `5xx` on an idempotent call | Retried with exponential backoff and jitter, up to the configured attempts |
-| `POST` or `PATCH` fails                       | Not retried                                                                |
-| Circuit breaker open                          | The request fails fast and is not retried                                  |
-| All retries exhausted                         | `502 Bad Gateway`                                                          |
-| Upstream fails repeated active health checks  | Marked `DOWN`                                                              |
-| Redis unavailable at runtime                  | Fail-open: the error is logged and the request proceeds                    |
+| Situation                                     | Behavior                                                                        |
+| --------------------------------------------- | ------------------------------------------------------------------------------- |
+| Rate limit exceeded                           | `429 Too Many Requests`                                                         |
+| Missing or invalid JWT on a protected route   | `401 Unauthorized`                                                              |
+| Upstream error or `5xx` on an idempotent call | Retried with exponential backoff and jitter, up to the configured attempts      |
+| `POST` or `PATCH` fails                       | Not retried                                                                     |
+| Circuit breaker open                          | The request fails fast and is not retried                                       |
+| All retries exhausted                         | `502 Bad Gateway`                                                               |
+| Upstream fails repeated active health checks  | Marked `DOWN`                                                                   |
+| Redis unavailable at runtime                  | Fail-open: the error is logged and the request proceeds                         |
 | Redis unavailable at startup                  | The gateway exits if a route enables rate limiting; otherwise Redis is not used |
 
 ## Observability
