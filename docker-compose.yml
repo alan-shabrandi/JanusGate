@@ -20,7 +20,7 @@ services:
     ports:
       - "9091:9090"
     volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deployments/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -46,9 +46,9 @@ services:
       - GF_SECURITY_ADMIN_PASSWORD=admin
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
-      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
-      - ./dashboards:/var/lib/grafana/dashboards:ro
+      - ./deployments/observability/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./deployments/observability/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./deployments/observability/dashboards:/var/lib/grafana/dashboards:ro
 
 volumes:
   redis_data:
