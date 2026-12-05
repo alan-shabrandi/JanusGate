@@ -230,7 +230,7 @@ Two scenarios, each run directly against an upstream (baseline) and through the 
 | All retries exhausted                         | `502 Bad Gateway`                                                          |
 | Upstream fails repeated active health checks  | Marked `DOWN`                                                              |
 | Redis unavailable at runtime                  | Fail-open: the error is logged and the request proceeds                    |
-| Redis unavailable at startup                  | The gateway exits                                                          |
+| Redis unavailable at startup                  | The gateway exits if a route enables rate limiting; otherwise Redis is not used |
 
 ## Observability
 
