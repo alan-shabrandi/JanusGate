@@ -1,246 +1,48 @@
-# ============================================================
-# Go — Binaries & Build Output
-# ============================================================
+# Binaries and build output
 /bin/
-/build/
 /dist/
+/janusgate
 *.exe
-*.exe~
-*.dll
-*.so
-*.dylib
 *.test
-*.out                                  # NEW (coverage/profile any type)
-coverage.out
-coverage.html
-coverage.txt                           # NEW
-coverage.xml                           # NEW
+
+# Coverage and profiling
+*.out
 *.coverprofile
-*.cov                                  # NEW
-profile.cov                            # NEW
+coverage.html
 *.prof
 *.pprof
-*.mem                                  # NEW
-*.block                                # NEW
-*.mutex                                # NEW
-*.threadcreate                         # NEW
-bench.out
-benchmarks/results/
-benchmark-results/
 
-# ============================================================
-# Go — Workspace & Module Cache
-# ============================================================
+# Go workspace
 go.work
 go.work.sum
-go.sum.bak                             # NEW
-.gocache/
-.golangci-lint-cache/                  # NEW
-lint-results.sarif                     # NEW
 
-# ============================================================
-# Go — Debugger (Delve)
-# ============================================================
-__debug_bin*                           # NEW
-__debug_bin*.exe                       # NEW
-*.dlv                                  # NEW
-.dlv/                                  # NEW
-
-# ============================================================
-# IDE & Editors
-# ============================================================
-.idea/
-.vscode/
-*.iml
-*.code-workspace                       # NEW
-.history/
-*.swp
-*.swo
-*.swn
-*~
-*.orig
-*.rej
-*.sublime-project                      # NEW
-*.sublime-workspace                    # NEW
-.~*                                    # NEW (emacs autosave)
-.#*                                    # NEW (emacs lock)
-.*.un~                                 # NEW (vim undo)
-.vim/                                  # NEW
-.nvim.lua                              # NEW
-.emacs.d/                              # NEW
-
-# ============================================================
-# OS Metadata
-# ============================================================
-.DS_Store
-.Trashes
-.fseventsd
-.Spotlight-V100
-.TemporaryItems                        # NEW
-.DocumentRevisions-V100                # NEW
-.directory                             # NEW (KDE)
-Thumbs.db
-ehthumbs.db                            # NEW
-Desktop.ini
-$RECYCLE.BIN/                          # NEW
-*.lnk                                  # NEW
-
-# ============================================================
-# Environment & Secrets
-# ============================================================
+# Secrets and local config
 .env
 .env.*
 !.env.example
-config.local.yaml
-config.local.yml
-config.local.json
-config.secret.yaml
-config.secret.yml
-secrets.yaml                           # NEW
-secrets.yml                            # NEW
-.htpasswd                              # NEW
-
-# ============================================================
-# Certificates & Keys
-# ============================================================
+config.local.*
+config.secret.*
 *.pem
 *.key
 *.crt
 *.p12
 *.pfx
-*.der                                  # NEW
-*.jks                                  # NEW
-*.keystore                             # NEW
-id_rsa*                                # NEW
-id_ed25519*                            # NEW
-id_ecdsa*                              # NEW
-id_dsa*                                # NEW
 
-# ============================================================
-# Logs & Temp
-# ============================================================
+# Logs, temp, local data
 *.log
-logs/
-log/
 tmp/
-temp/
-*.tmp
-*.temp
-*.bak
-*.swp
-
-# ============================================================
-# Docker
-# ============================================================
-docker-compose.override.yml
-docker-compose.local.yml
-docker-data/
-.docker/
-
-# ============================================================
-# Observability Data
-# ============================================================
-redis-data/
-redis/
-data/
-prometheus-data/
-prometheus/*.db
-prometheus/data/
-grafana-data/
-grafana/data/
-grafana/logs/
-
-# ============================================================
-# Security Scanner Reports
-# ============================================================
-gosec-report.json
-govulncheck-report.txt
-trivy-report.json
-trivy-report.txt
-grype-report.json
-nancy-report.json                      # NEW
-
-# ============================================================
-# Kubernetes / Helm
-# ============================================================
-*.kubeconfig                           # NEW
-.kube/                                 # NEW
-charts/*.tgz                           # NEW
-*.chart                                # NEW
-.tiltbuild/                            # NEW
-tilt_modules/                          # NEW
-.tiltignore                            # NEW
-
-# ============================================================
-# Terraform / Infrastructure
-# ============================================================
-.terraform/                            # NEW
-*.tfstate                              # NEW
-*.tfstate.*                            # NEW
-*.tfvars                               # NEW (may contain secrets)
-.terraform.lock.hcl                    # NEW (commit manually if wanted)
-
-# ============================================================
-# Testing Tools (k6, junit, etc.)
-# ============================================================
+*-data/
 k6-results/
-test-results/                         # NEW
-junit*.xml                            # NEW
-surefire-reports/                     # NEW
 
-# ============================================================
-# Frontend / Node (اگر روزی اضافه شد)
-# ============================================================
-node_modules/                          # NEW
-.npm/                                  # NEW
-.yarn/cache/                           # NEW
-.pnpm-store/                           # NEW
-.eslintcache                           # NEW
-.stylelintcache                        # NEW
-.prettiercache                         # NEW
-.turbo/                                # NEW
-.next/                                 # NEW
-dist/                                  # NEW
-*.tsbuildinfo                          # NEW
+# IDE and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
 
-# ============================================================
-# AI Coding Assistants
-# ============================================================
-.aider*                                # NEW
-.aider.chat.history.md                 # NEW
-.aider.input.history                   # NEW
-.cursor/                               # NEW
-.claude/                               # NEW
-.continue/                             # NEW
-.copilot/                              # NEW
-.windsurf/                             # NEW
-
-# ============================================================
-# Project-specific (JanusGate)
-# ============================================================
-.local/
-.dev/
-.janusgate/
-bin/janusgate                          # NEW (در صورت نیاز به استثناء خاص)
-bin/mockserver                         # NEW
-
-# ============================================================
-# Repomix / LLM Context Files
-# ============================================================
 .repomixignore
-repomix-output.md
+bigfiles.sh
 repomix-output.xml
-repomix-output.txt
 repomix.config.json
 structure.txt
-project_context.txt
-
-bigfiles.sh
 tree.sh
-
-# Go test and coverage artifacts
-*.out
-coverage*.out
-coverage.html
-coverage-all.out
-*.coverprofile
