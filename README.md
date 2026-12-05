@@ -95,6 +95,7 @@ flowchart LR
 | **Rate limit runs before JWT validation**         | Excess traffic is rejected cheaply, before any token verification                                                                    | Limits cannot be keyed on the authenticated identity                                                                                   |
 | **`atomic.Pointer` for config and routing table** | Request handlers read the active snapshot without locks, so reloads never block traffic                                              | The whole table is replaced as a snapshot instead of being patched in place                                                            |
 | **Idempotent-only retries**                       | Only `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and `TRACE` are retried, so state-changing calls such as `POST` are never duplicated | Failed `POST` and `PATCH` requests are never retried automatically                                                                     |
+| **JWT secret from the environment, required only for authenticated routes** | No secret lives in the repository, and a gateway without protected routes needs none | Turning authentication on for a running gateway requires a restart |
 
 ## Quick Start
 
@@ -149,9 +150,6 @@ server:
 redis:
   addr: "localhost:6379"
 
-auth:
-  jwt_secret: "change-me-to-a-long-random-secret"
-
 routes:
   - id: "user-service"
     path_prefix: "/api/v1/users"
@@ -187,7 +185,12 @@ routes:
 | `least_connections` (`least_conn`) | Routes to the upstream with the fewest connections |
 | `ip_hash` (`iphash`)               | Routes the same client IP to the same upstream     |
 
-> **Security:** Never commit a real `jwt_secret`. The value above is a placeholder. Use a securely generated secret and provide it through an appropriate secret-management mechanism in production.
+> **Security:** The JWT secret is never read from a committed file. Provide it through the
+> `JANUS_AUTH_JWT_SECRET` environment variable (at least 32 characters, for example the output of
+> `openssl rand -hex 32`). It is required only when at least one route sets `requires_auth: true`.
+> The gateway refuses to start without it and rejects publicly known example values. In production,
+> inject it from a secret manager. Enabling authentication on a gateway that started without any
+> authenticated route requires a restart: a hot reload that adds `requires_auth: true` is rejected.
 
 ## Performance
 
