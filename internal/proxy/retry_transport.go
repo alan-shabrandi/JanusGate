@@ -32,10 +32,14 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return t.base.RoundTrip(req)
 	}
 
-	if req.Body != nil && req.GetBody == nil {
+	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
 		return t.base.RoundTrip(req)
 	}
-
+	// Close the original request body after retries.
+	// Each retry uses a separately recreated body through GetBody.
+	if req.Body != nil {
+		defer req.Body.Close()
+	}
 	var resp *http.Response
 	var err error
 
@@ -107,16 +111,43 @@ func (t *RetryTransport) isRetryable(method string, resp *http.Response, err err
 }
 
 func (t *RetryTransport) calculateBackoff(attempt int) time.Duration {
-	floatInterval := float64(t.config.InitialInterval)
-	backoff := floatInterval * float64(int(1)<<attempt)
+	initialInterval := t.config.InitialInterval
+	maxInterval := t.config.MaxInterval
 
-	duration := time.Duration(backoff)
-	if duration > t.config.MaxInterval {
-		duration = t.config.MaxInterval
+	if attempt < 0 || initialInterval <= 0 || maxInterval <= 0 {
+		return 0
 	}
 
-	jitter := time.Duration(rand.Int63n(int64(duration)/10 + 1)) //nolint:gosec
-	return duration + jitter
+	backoff := initialInterval
+
+	if backoff > maxInterval {
+		backoff = maxInterval
+	}
+
+	// Calculate exponential backoff without integer overflow.
+	for i := 0; i < attempt && backoff < maxInterval; i++ {
+		if backoff > maxInterval/2 {
+			backoff = maxInterval
+		} else {
+			backoff *= 2
+		}
+	}
+
+	// Apply up to 10% jitter while preventing duration overflow.
+	const maxDuration = time.Duration(1<<63 - 1)
+
+	maxJitter := backoff / 10
+	remaining := maxDuration - backoff
+
+	if maxJitter > remaining {
+		maxJitter = remaining
+	}
+
+	jitter := time.Duration(
+		rand.Int63n(int64(maxJitter) + 1),
+	)
+
+	return backoff + jitter
 }
 
 func isIdempotent(method string) bool {
