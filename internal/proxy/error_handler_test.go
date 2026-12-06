@@ -172,8 +172,8 @@ func TestProxy_ErrorHandlerMapsErrorsCorrectly(t *testing.T) {
 				t.Error("expected non-zero error timestamp")
 			}
 
-			if reg.IsHealthy(targetURL) {
-				t.Error("expected upstream to be marked unhealthy")
+			if !reg.IsHealthy(targetURL) {
+				t.Error("expected error handler not to change upstream health")
 			}
 		})
 	}

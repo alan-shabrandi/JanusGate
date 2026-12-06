@@ -70,10 +70,6 @@ func NewProxy(targetURL string, cbCfg *circuitbreaker.Config, retryCfg config.Re
 
 	chainedTransport = NewTracingTransport(chainedTransport)
 
-	if reg != nil {
-		chainedTransport = NewPassiveHealthTransport(chainedTransport, targetURL, reg)
-	}
-
 	if cbCfg != nil {
 		chainedTransport = circuitbreaker.NewTransport(*cbCfg, chainedTransport)
 	}
@@ -82,14 +78,14 @@ func NewProxy(targetURL string, cbCfg *circuitbreaker.Config, retryCfg config.Re
 		chainedTransport = NewRetryTransport(chainedTransport, retryCfg)
 	}
 
+	if reg != nil {
+		chainedTransport = NewPassiveHealthTransport(chainedTransport, targetURL, reg)
+	}
+
 	proxy.Transport = chainedTransport
 
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("Content-Type", "application/json")
-
-		if reg != nil {
-			reg.SetHealth(targetURL, false)
-		}
 
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(r.Context().Err(), context.DeadlineExceeded) {
 			writeError(w, r, http.StatusGatewayTimeout, "Gateway Timeout", "Upstream service failed to respond within configured timeout.")

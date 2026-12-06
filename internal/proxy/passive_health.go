@@ -1,8 +1,10 @@
 package proxy
 
 import (
+	"errors"
 	"net/http"
 
+	"janusgate/internal/circuitbreaker"
 	"janusgate/internal/upstream"
 )
 
@@ -25,7 +27,9 @@ func NewPassiveHealthTransport(base http.RoundTripper, targetURL string, reg *up
 
 func (t *PassiveHealthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
-
+	if errors.Is(err, circuitbreaker.ErrCircuitOpen) {
+		return resp, err
+	}
 	if t.registry == nil {
 		return resp, err
 	}

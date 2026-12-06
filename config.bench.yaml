@@ -1,0 +1,23 @@
+server:
+  port: 8080
+  read_timeout: 15s
+  write_timeout: 60s
+  idle_timeout: 120s
+
+routes:
+  - id: benchmark-users
+    path_prefix: "/api/v1/users"
+    match_type: "prefix"
+    strip_prefix: true
+    requires_auth: false
+    timeout: 3s
+    lb_strategy: "round_robin"
+
+    retry:
+      attempts: 2
+      initial_interval: 100ms
+      max_interval: 1s
+
+    upstreams:
+      - url: "http://127.0.0.1:8081"
+        weight: 1

@@ -117,48 +117,70 @@ func (c *Checker) checkUpstream(ctx context.Context, targetURL string) {
 
 func (c *Checker) updateState(targetURL string, isHealthy bool, reason string) {
 	c.mu.Lock()
+
 	state, exists := c.states[targetURL]
 	if !exists {
 		state = &targetState{}
 		c.states[targetURL] = state
 	}
 
+	// Synchronize the checker's internal state with the actual
+	// registry state. Passive health checks can mark an upstream
+	// DOWN independently of this checker.
+	wasDown := state.isDown || !c.registry.IsHealthy(targetURL)
+
 	stateChanged := false
-	markAsDown := state.isDown
 
 	if isHealthy {
 		state.consecutiveFailures = 0
 		state.consecutiveSuccesses++
 
-		if state.isDown && state.consecutiveSuccesses >= c.riseThreshold {
+		if wasDown && state.consecutiveSuccesses >= c.riseThreshold {
 			state.isDown = false
 			stateChanged = true
-			markAsDown = false
+		} else if wasDown {
+			state.isDown = true
+		} else {
+			state.isDown = false
 		}
 	} else {
 		state.consecutiveSuccesses = 0
 		state.consecutiveFailures++
 
-		if !state.isDown && state.consecutiveFailures >= c.fallThreshold {
+		if !wasDown && state.consecutiveFailures >= c.fallThreshold {
 			state.isDown = true
 			stateChanged = true
-			markAsDown = true
+		} else if wasDown {
+			state.isDown = true
+		} else {
+			state.isDown = false
 		}
 	}
+
+	isDownNow := state.isDown
+
 	c.mu.Unlock()
 
-	if stateChanged {
-		if markAsDown {
-			slog.Warn("Upstream marked DOWN (Health Check Failed)",
-				"target", targetURL,
-				"reason", reason,
-				"failures", c.fallThreshold)
-			c.registry.SetHealth(targetURL, false)
-		} else {
-			slog.Info("Upstream marked UP (Health Check Recovered)",
-				"target", targetURL,
-				"successes", c.riseThreshold)
-			c.registry.SetHealth(targetURL, true)
-		}
+	if !stateChanged {
+		return
+	}
+
+	if isDownNow {
+		slog.Warn(
+			"Upstream marked DOWN (Health Check Failed)",
+			"target", targetURL,
+			"reason", reason,
+			"failures", c.fallThreshold,
+		)
+
+		c.registry.SetHealth(targetURL, false)
+	} else {
+		slog.Info(
+			"Upstream marked UP (Health Check Recovered)",
+			"target", targetURL,
+			"successes", c.riseThreshold,
+		)
+
+		c.registry.SetHealth(targetURL, true)
 	}
 }
