@@ -76,6 +76,7 @@ func NewRouter(
 
 func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 	newRoutes := make([]routeEntry, 0, len(routes))
+	registryRoutes := make([]upstream.RouteRegistration, 0, len(routes))
 
 	for _, route := range routes {
 		if len(route.Upstreams) == 0 {
@@ -102,16 +103,6 @@ func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 
 		if route.MatchType == "" {
 			route.MatchType = "prefix"
-		}
-
-		if r.registry != nil {
-			for _, u := range route.Upstreams {
-				r.registry.RegisterServer(
-					route.ID,
-					u.URL,
-					u.Weight,
-				)
-			}
 		}
 
 		cbConfig := circuitbreaker.Config{
@@ -321,6 +312,36 @@ func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 			config:  route,
 			handler: finalHandler,
 		})
+
+		if r.registry != nil {
+			registrations := make(
+				[]upstream.ServerRegistration,
+				0,
+				len(route.Upstreams),
+			)
+
+			for _, u := range route.Upstreams {
+				registrations = append(
+					registrations,
+					upstream.ServerRegistration{
+						URL:    u.URL,
+						Weight: u.Weight,
+					},
+				)
+			}
+
+			registryRoutes = append(
+				registryRoutes,
+				upstream.RouteRegistration{
+					RouteID:   route.ID,
+					Upstreams: registrations,
+				},
+			)
+		}
+	}
+
+	if r.registry != nil {
+		r.registry.ReplaceRoutes(registryRoutes)
 	}
 
 	r.routes.Store(&newRoutes)

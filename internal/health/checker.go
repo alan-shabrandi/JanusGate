@@ -13,12 +13,6 @@ import (
 	"janusgate/internal/upstream"
 )
 
-type targetState struct {
-	consecutiveSuccesses int
-	consecutiveFailures  int
-	isDown               bool
-}
-
 type Checker struct {
 	registry      *upstream.Registry
 	client        *http.Client
@@ -27,11 +21,15 @@ type Checker struct {
 	fallThreshold int
 	riseThreshold int
 
-	mu     sync.Mutex
-	states map[string]*targetState
+	// Prevent overlapping health checks for the same upstream.
+	mu       sync.Mutex
+	inFlight map[string]struct{}
 }
 
-func NewChecker(registry *upstream.Registry, interval time.Duration) *Checker {
+func NewChecker(
+	registry *upstream.Registry,
+	interval time.Duration,
+) *Checker {
 	if interval <= 0 {
 		interval = 10 * time.Second
 	}
@@ -50,31 +48,47 @@ func NewChecker(registry *upstream.Registry, interval time.Duration) *Checker {
 		healthPath:    "/health",
 		fallThreshold: 3,
 		riseThreshold: 2,
-		states:        make(map[string]*targetState),
+		inFlight:      make(map[string]struct{}),
 	}
 }
 
-func (c *Checker) RegisterRoutesUpstreams(routes []config.RouteConfig) {
+func (c *Checker) RegisterRoutesUpstreams(
+	routes []config.RouteConfig,
+) {
+	if c.registry == nil {
+		return
+	}
+
 	for _, route := range routes {
 		for _, up := range route.Upstreams {
-			c.registry.RegisterServer(route.ID, up.URL, up.Weight)
+			c.registry.RegisterServer(
+				route.ID,
+				up.URL,
+				up.Weight,
+			)
 		}
 	}
 }
 
 func (c *Checker) Start(ctx context.Context) {
-	slog.Info("Starting Active Health Checker", "interval", c.interval.String())
+	slog.Info(
+		"Starting Active Health Checker",
+		"interval", c.interval.String(),
+	)
 
 	c.checkAll(ctx)
 
 	ticker := time.NewTicker(c.interval)
+
 	go func() {
 		defer ticker.Stop()
+
 		for {
 			select {
 			case <-ctx.Done():
 				slog.Info("Stopping Active Health Checker...")
 				return
+
 			case <-ticker.C:
 				c.checkAll(ctx)
 			}
@@ -83,25 +97,106 @@ func (c *Checker) Start(ctx context.Context) {
 }
 
 func (c *Checker) checkAll(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+
 	statuses := c.registry.GetAllStatuses()
 
-	for url := range statuses {
-		go c.checkUpstream(ctx, url)
+	for targetURL := range statuses {
+		if ctx.Err() != nil {
+			return
+		}
+
+		go c.checkUpstream(ctx, targetURL)
 	}
 }
 
-func (c *Checker) checkUpstream(ctx context.Context, targetURL string) {
+// beginCheck ensures that only one active health check
+// for a given upstream is running at a time.
+func (c *Checker) beginCheck(targetURL string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.inFlight == nil {
+		c.inFlight = make(map[string]struct{})
+	}
+
+	if _, exists := c.inFlight[targetURL]; exists {
+		return false
+	}
+
+	c.inFlight[targetURL] = struct{}{}
+
+	return true
+}
+
+func (c *Checker) endCheck(targetURL string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	delete(c.inFlight, targetURL)
+}
+
+func (c *Checker) checkUpstream(
+	ctx context.Context,
+	targetURL string,
+) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	if !c.beginCheck(targetURL) {
+		return
+	}
+
+	defer c.endCheck(targetURL)
+
+	// Capture the generation BEFORE starting the HTTP request.
+	// If Passive Health changes the upstream state while this
+	// request is running, Registry will reject this stale result.
+	generation, exists := c.registry.GetHealthGeneration(targetURL)
+	if !exists {
+		return
+	}
+
 	fullURL := strings.TrimRight(targetURL, "/") + c.healthPath
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		fullURL,
+		nil,
+	)
+
 	if err != nil {
-		c.updateState(targetURL, false, err.Error())
+		c.recordResult(
+			targetURL,
+			generation,
+			false,
+			err.Error(),
+		)
 		return
 	}
 
 	resp, err := c.client.Do(req)
+
 	if err != nil {
-		c.updateState(targetURL, false, err.Error())
+		// Application shutdown or parent-context cancellation
+		// is not evidence that the upstream is unhealthy.
+		if ctx.Err() != nil {
+			return
+		}
+
+		// A client-level HTTP timeout or actual network error
+		// is still a valid active health failure.
+		c.recordResult(
+			targetURL,
+			generation,
+			false,
+			err.Error(),
+		)
+
 		return
 	}
 
@@ -109,63 +204,46 @@ func (c *Checker) checkUpstream(ctx context.Context, targetURL string) {
 		_ = resp.Body.Close()
 	}()
 
+	// Drain the response body so the HTTP connection
+	// can potentially be reused.
 	_, _ = io.Copy(io.Discard, resp.Body)
 
-	isHealthy := resp.StatusCode >= 200 && resp.StatusCode < 300
-	c.updateState(targetURL, isHealthy, resp.Status)
+	isHealthy := resp.StatusCode >= 200 &&
+		resp.StatusCode < 300
+
+	c.recordResult(
+		targetURL,
+		generation,
+		isHealthy,
+		resp.Status,
+	)
 }
 
-func (c *Checker) updateState(targetURL string, isHealthy bool, reason string) {
-	c.mu.Lock()
+// recordResult forwards an active health result to the Registry.
+// The Registry is the single authority responsible for health
+// counters, thresholds and state transitions.
+func (c *Checker) recordResult(
+	targetURL string,
+	generation uint64,
+	isHealthy bool,
+	reason string,
+) {
+	transition, accepted := c.registry.RecordActiveResult(
+		targetURL,
+		generation,
+		isHealthy,
+		c.fallThreshold,
+		c.riseThreshold,
+	)
 
-	state, exists := c.states[targetURL]
-	if !exists {
-		state = &targetState{}
-		c.states[targetURL] = state
-	}
-
-	// Synchronize the checker's internal state with the actual
-	// registry state. Passive health checks can mark an upstream
-	// DOWN independently of this checker.
-	wasDown := state.isDown || !c.registry.IsHealthy(targetURL)
-
-	stateChanged := false
-
-	if isHealthy {
-		state.consecutiveFailures = 0
-		state.consecutiveSuccesses++
-
-		if wasDown && state.consecutiveSuccesses >= c.riseThreshold {
-			state.isDown = false
-			stateChanged = true
-		} else if wasDown {
-			state.isDown = true
-		} else {
-			state.isDown = false
-		}
-	} else {
-		state.consecutiveSuccesses = 0
-		state.consecutiveFailures++
-
-		if !wasDown && state.consecutiveFailures >= c.fallThreshold {
-			state.isDown = true
-			stateChanged = true
-		} else if wasDown {
-			state.isDown = true
-		} else {
-			state.isDown = false
-		}
-	}
-
-	isDownNow := state.isDown
-
-	c.mu.Unlock()
-
-	if !stateChanged {
+	if !accepted {
+		// The upstream may have been removed or its health
+		// generation may have changed during this check.
 		return
 	}
 
-	if isDownNow {
+	switch transition {
+	case upstream.HealthTransitionDown:
 		slog.Warn(
 			"Upstream marked DOWN (Health Check Failed)",
 			"target", targetURL,
@@ -173,14 +251,32 @@ func (c *Checker) updateState(targetURL string, isHealthy bool, reason string) {
 			"failures", c.fallThreshold,
 		)
 
-		c.registry.SetHealth(targetURL, false)
-	} else {
+	case upstream.HealthTransitionUp:
 		slog.Info(
 			"Upstream marked UP (Health Check Recovered)",
 			"target", targetURL,
 			"successes", c.riseThreshold,
 		)
-
-		c.registry.SetHealth(targetURL, true)
 	}
+}
+
+// updateState is retained as a helper for existing unit tests.
+// Production health checks must use the generation captured
+// before the HTTP request, through checkUpstream.
+func (c *Checker) updateState(
+	targetURL string,
+	isHealthy bool,
+	reason string,
+) {
+	generation, exists := c.registry.GetHealthGeneration(targetURL)
+	if !exists {
+		return
+	}
+
+	c.recordResult(
+		targetURL,
+		generation,
+		isHealthy,
+		reason,
+	)
 }

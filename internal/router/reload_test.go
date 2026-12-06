@@ -487,3 +487,76 @@ func TestNewRouter_ReturnsInitializingRouterWhenInitialLoadFails(t *testing.T) {
 		)
 	}
 }
+
+func TestRouter_LoadRoutesReplacesRegistryUpstreamsOnReload(t *testing.T) {
+	const (
+		routeID   = "shared-route"
+		upstreamA = "http://127.0.0.1:8081"
+		upstreamB = "http://127.0.0.1:8082"
+	)
+
+	registry := upstream.NewRegistry()
+
+	routeA := newRouterTestRoute(
+		routeID,
+		"/api",
+		"prefix",
+		upstreamA,
+	)
+
+	router := NewRouter(
+		[]config.RouteConfig{routeA},
+		nil,
+		registry,
+		nil,
+	)
+
+	// Initially, only upstream A should be registered.
+	initialServers := registry.GetServers(routeID)
+
+	if len(initialServers) != 1 {
+		t.Fatalf(
+			"expected one initial upstream, got %d",
+			len(initialServers),
+		)
+	}
+
+	routeB := newRouterTestRoute(
+		routeID,
+		"/api",
+		"prefix",
+		upstreamB,
+	)
+
+	// Reload the route with upstream B replacing upstream A.
+	if err := router.LoadRoutes([]config.RouteConfig{routeB}); err != nil {
+		t.Fatalf("failed to reload routes: %v", err)
+	}
+
+	servers := registry.GetServers(routeID)
+
+	if len(servers) != 1 {
+		t.Fatalf(
+			"expected exactly one upstream after reload, got %d",
+			len(servers),
+		)
+	}
+
+	if servers[0].URL != upstreamB {
+		t.Fatalf(
+			"expected upstream %s after reload, got %s",
+			upstreamB,
+			servers[0].URL,
+		)
+	}
+
+	statuses := registry.GetAllStatuses()
+
+	if _, exists := statuses[upstreamA]; exists {
+		t.Error("removed upstream A must not remain in the registry")
+	}
+
+	if _, exists := statuses[upstreamB]; !exists {
+		t.Error("new upstream B must exist in the registry")
+	}
+}

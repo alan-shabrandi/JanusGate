@@ -600,10 +600,6 @@ func TestRouter_ReturnsBadGatewayWhenSelectedUpstreamHasNoProxy(t *testing.T) {
 
 	registry := upstream.NewRegistry()
 
-	// Register an upstream that is not part of the route configuration.
-	// It is inserted first, so RoundRobin selects it first.
-	registry.RegisterServer(routeID, orphanURL, 1)
-
 	router := &memoryRouter{
 		registry: registry,
 	}
@@ -620,6 +616,21 @@ func TestRouter_ReturnsBadGatewayWhenSelectedUpstreamHasNoProxy(t *testing.T) {
 	if err := router.LoadRoutes([]config.RouteConfig{route}); err != nil {
 		t.Fatalf("LoadRoutes returned unexpected error: %v", err)
 	}
+
+	// Replace the registry pool after route loading with an upstream that
+	// has no corresponding proxy in the router's configured route.
+	// This deliberately creates the inconsistent state that this test covers.
+	registry.ReplaceRoutes([]upstream.RouteRegistration{
+		{
+			RouteID: routeID,
+			Upstreams: []upstream.ServerRegistration{
+				{
+					URL:    orphanURL,
+					Weight: 1,
+				},
+			},
+		},
+	})
 
 	recorder := performRouterRequest(
 		router,

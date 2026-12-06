@@ -8,6 +8,8 @@ import (
 	"janusgate/internal/upstream"
 )
 
+const passiveFailureThreshold = 3
+
 type PassiveHealthTransport struct {
 	base      http.RoundTripper
 	targetURL string
@@ -25,27 +27,61 @@ func NewPassiveHealthTransport(base http.RoundTripper, targetURL string, reg *up
 	}
 }
 
-func (t *PassiveHealthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *PassiveHealthTransport) RoundTrip(
+	req *http.Request,
+) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
+
+	// Circuit breaker rejection is not an upstream failure.
 	if errors.Is(err, circuitbreaker.ErrCircuitOpen) {
 		return resp, err
 	}
+
+	// Client cancellation and request deadlines must not
+	// be interpreted as upstream health failures.
+	if req.Context().Err() != nil {
+		return resp, err
+	}
+
 	if t.registry == nil {
 		return resp, err
 	}
 
+	// A real transport error counts as a passive failure.
 	if err != nil {
-		t.registry.SetHealth(t.targetURL, false)
+		t.registry.RecordPassiveResult(
+			t.targetURL,
+			upstream.PassiveResultFailure,
+			passiveFailureThreshold,
+		)
 		return resp, err
 	}
 
-	if resp != nil {
-		if resp.StatusCode >= http.StatusInternalServerError {
-			t.registry.SetHealth(t.targetURL, false)
-		} else if resp.StatusCode < http.StatusBadRequest {
-			t.registry.SetHealth(t.targetURL, true)
-		}
+	if resp == nil {
+		return nil, nil
 	}
 
-	return resp, err
+	var result upstream.PassiveResult
+
+	switch {
+	case resp.StatusCode >= 500:
+		result = upstream.PassiveResultFailure
+
+	case resp.StatusCode >= 400 && resp.StatusCode < 500:
+		result = upstream.PassiveResultNeutral
+
+	case resp.StatusCode >= 200 && resp.StatusCode < 400:
+		result = upstream.PassiveResultSuccess
+
+	default:
+		result = upstream.PassiveResultNeutral
+	}
+
+	t.registry.RecordPassiveResult(
+		t.targetURL,
+		result,
+		passiveFailureThreshold,
+	)
+
+	return resp, nil
 }
