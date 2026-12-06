@@ -1,4 +1,4 @@
-package router_test
+package router
 
 import (
 	"net/http"
@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"janusgate/internal/config"
-	"janusgate/internal/router"
 )
 
 type benchResponseWriter struct {
@@ -26,18 +25,40 @@ func (w *benchResponseWriter) Write(b []byte) (int, error) {
 
 func (w *benchResponseWriter) WriteHeader(statusCode int) {}
 
-func BenchmarkRouter_ServeHTTP_ExactMatch(b *testing.B) {
-	routes := []config.RouteConfig{
+var benchmarkHandler = http.HandlerFunc(
+	func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	},
+)
+
+// Directly builds the router's routing table without creating real proxies.
+func newBenchmarkRouter(route config.RouteConfig) *memoryRouter {
+	entries := []routeEntry{
 		{
-			ID:         "exact-route",
-			PathPrefix: "/api/v1/status",
-			MatchType:  "exact",
-			Methods:    []string{http.MethodGet},
-			Upstreams:  []config.UpstreamConfig{{URL: "http://127.0.0.1:8080"}},
+			config:  route,
+			handler: benchmarkHandler,
 		},
 	}
-	r := router.NewRouter(routes, nil, nil, nil)
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+
+	r := &memoryRouter{}
+	r.routes.Store(&entries)
+
+	return r
+}
+
+func BenchmarkRouter_ServeHTTP_ExactMatch(b *testing.B) {
+	r := newBenchmarkRouter(config.RouteConfig{
+		ID:         "exact-route",
+		PathPrefix: "/api/v1/status",
+		MatchType:  "exact",
+		Methods:    []string{http.MethodGet},
+	})
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/status",
+		nil,
+	)
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -49,17 +70,21 @@ func BenchmarkRouter_ServeHTTP_ExactMatch(b *testing.B) {
 }
 
 func BenchmarkRouter_ServeHTTP_PrefixMatch(b *testing.B) {
-	routes := []config.RouteConfig{
-		{
-			ID:         "prefix-route",
-			PathPrefix: "/api/v1/users",
-			MatchType:  "prefix",
-			Methods:    []string{http.MethodGet, http.MethodPost},
-			Upstreams:  []config.UpstreamConfig{{URL: "http://127.0.0.1:8080"}},
+	r := newBenchmarkRouter(config.RouteConfig{
+		ID:         "prefix-route",
+		PathPrefix: "/api/v1/users",
+		MatchType:  "prefix",
+		Methods: []string{
+			http.MethodGet,
+			http.MethodPost,
 		},
-	}
-	r := router.NewRouter(routes, nil, nil, nil)
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/users/12345/profile", nil)
+	})
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/users/12345/profile",
+		nil,
+	)
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -71,17 +96,18 @@ func BenchmarkRouter_ServeHTTP_PrefixMatch(b *testing.B) {
 }
 
 func BenchmarkRouter_ServeHTTP_NotFound(b *testing.B) {
-	routes := []config.RouteConfig{
-		{
-			ID:         "exact-route",
-			PathPrefix: "/api/v1/status",
-			MatchType:  "exact",
-			Methods:    []string{http.MethodGet},
-			Upstreams:  []config.UpstreamConfig{{URL: "http://127.0.0.1:8080"}},
-		},
-	}
-	r := router.NewRouter(routes, nil, nil, nil)
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/not-found", nil)
+	r := newBenchmarkRouter(config.RouteConfig{
+		ID:         "exact-route",
+		PathPrefix: "/api/v1/status",
+		MatchType:  "exact",
+		Methods:    []string{http.MethodGet},
+	})
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/not-found",
+		nil,
+	)
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -93,17 +119,18 @@ func BenchmarkRouter_ServeHTTP_NotFound(b *testing.B) {
 }
 
 func BenchmarkRouter_ServeHTTP_MethodNotAllowed(b *testing.B) {
-	routes := []config.RouteConfig{
-		{
-			ID:         "exact-route",
-			PathPrefix: "/api/v1/status",
-			MatchType:  "exact",
-			Methods:    []string{http.MethodPost},
-			Upstreams:  []config.UpstreamConfig{{URL: "http://127.0.0.1:8080"}},
-		},
-	}
-	r := router.NewRouter(routes, nil, nil, nil)
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+	r := newBenchmarkRouter(config.RouteConfig{
+		ID:         "exact-route",
+		PathPrefix: "/api/v1/status",
+		MatchType:  "exact",
+		Methods:    []string{http.MethodPost},
+	})
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/status",
+		nil,
+	)
 
 	b.ReportAllocs()
 	b.ResetTimer()

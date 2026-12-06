@@ -230,11 +230,22 @@ func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 
 					triedServers[selectedServer.URL] = true
 
+					selectedServer.ActiveConns.Add(1)
+
+					if maxAttempts == 1 {
+						func() {
+							defer selectedServer.ActiveConns.Add(-1)
+							handler.ServeHTTP(w, req)
+						}()
+						return
+					}
+
 					rec := httptest.NewRecorder()
 
-					selectedServer.ActiveConns.Add(1)
-					handler.ServeHTTP(rec, req)
-					selectedServer.ActiveConns.Add(-1)
+					func() {
+						defer selectedServer.ActiveConns.Add(-1)
+						handler.ServeHTTP(rec, req)
+					}()
 
 					if rec.Code < 500 || attempt == maxAttempts-1 {
 						for k, v := range rec.Header() {

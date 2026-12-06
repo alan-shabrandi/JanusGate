@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -20,6 +21,33 @@ import (
 	"janusgate/internal/config"
 	"janusgate/internal/upstream"
 )
+
+const reverseProxyBufferSize = 32 * 1024
+
+type reverseProxyBufferPool struct {
+	pool sync.Pool
+}
+
+func (p *reverseProxyBufferPool) Get() []byte {
+	if value := p.pool.Get(); value != nil {
+		if buffer, ok := value.([]byte); ok &&
+			cap(buffer) >= reverseProxyBufferSize {
+			return buffer[:reverseProxyBufferSize]
+		}
+	}
+
+	return make([]byte, reverseProxyBufferSize)
+}
+
+func (p *reverseProxyBufferPool) Put(buffer []byte) {
+	if cap(buffer) < reverseProxyBufferSize {
+		return
+	}
+
+	p.pool.Put(buffer[:reverseProxyBufferSize])
+}
+
+var sharedReverseProxyBufferPool = &reverseProxyBufferPool{}
 
 type TracingTransport struct {
 	Base http.RoundTripper
@@ -45,6 +73,8 @@ func NewProxy(targetURL string, cbCfg *circuitbreaker.Config, retryCfg config.Re
 	}
 
 	proxy := &httputil.ReverseProxy{
+		BufferPool: sharedReverseProxyBufferPool,
+
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetXForwarded()
 			pr.SetURL(target)

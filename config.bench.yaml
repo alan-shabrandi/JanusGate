@@ -14,7 +14,7 @@ routes:
     lb_strategy: "round_robin"
 
     retry:
-      attempts: 2
+      attempts: 0
       initial_interval: 100ms
       max_interval: 1s
 

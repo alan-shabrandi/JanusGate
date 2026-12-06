@@ -9,6 +9,7 @@ import (
 	_ "net/http/pprof"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -64,6 +65,8 @@ func initializeRateLimiter(
 }
 
 func main() {
+	runtime.SetMutexProfileFraction(0)
+	runtime.SetBlockProfileRate(0)
 	configPath := flag.String(
 		"config",
 		"config.yaml",
