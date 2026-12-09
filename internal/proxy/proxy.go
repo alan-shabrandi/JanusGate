@@ -30,9 +30,11 @@ type reverseProxyBufferPool struct {
 
 func (p *reverseProxyBufferPool) Get() []byte {
 	if value := p.pool.Get(); value != nil {
-		if buffer, ok := value.([]byte); ok &&
-			cap(buffer) >= reverseProxyBufferSize {
-			return buffer[:reverseProxyBufferSize]
+		if bufferPtr, ok := value.(*[]byte); ok && bufferPtr != nil {
+			buffer := *bufferPtr
+			if cap(buffer) >= reverseProxyBufferSize {
+				return buffer[:reverseProxyBufferSize]
+			}
 		}
 	}
 
@@ -44,7 +46,8 @@ func (p *reverseProxyBufferPool) Put(buffer []byte) {
 		return
 	}
 
-	p.pool.Put(buffer[:reverseProxyBufferSize])
+	buffer = buffer[:reverseProxyBufferSize]
+	p.pool.Put(&buffer)
 }
 
 var sharedReverseProxyBufferPool = &reverseProxyBufferPool{}

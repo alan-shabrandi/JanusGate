@@ -244,11 +244,6 @@ func TestPassiveHealthTransport_SuccessDoesNotRecoverUnhealthyServer(t *testing.
 				}()
 			}
 
-			if !reg.IsHealthy(targetURL) == false {
-				// This branch intentionally remains empty.
-				// The actual expectation is checked below.
-			}
-
 			if reg.IsHealthy(targetURL) {
 				t.Error(
 					"passive success must not recover an unhealthy upstream",
