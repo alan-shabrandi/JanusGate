@@ -375,7 +375,7 @@ If validation, route construction, or required Redis initialization fails, the n
 
 The active health checker runs every 10 seconds and updates the upstream health state used by load balancing. Retries are limited to the idempotent methods `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and `TRACE`; `POST` and `PATCH` are not automatically retried.
 
-> **Circuit-breaker configuration note:** circuit-breaker protection is present in the proxy path. At this revision, its runtime thresholds are set in code rather than fully wired to the per-route `circuit_breaker` YAML fields. Do not assume those YAML fields change the active thresholds until that wiring is completed.
+> **Circuit-breaker configuration note:** the circuit breaker is configured per route with `circuit_breaker` and is off unless `enabled: true` is set. `max_requests` is the number of trial requests allowed while the breaker is half-open, and must be greater than 0 when the breaker is enabled. The open timeout (10 seconds) and trip thresholds (at least 5 requests with 50% or more failing) are fixed in code.
 
 ## Observability
 
@@ -524,7 +524,7 @@ For production deployments, provide secrets through a secret manager, use a secu
 - [x] Run without Redis when no route enables rate limiting
 - [x] Unit and integration tests for core gateway packages
 - [x] OTLP tracing initialization and Jaeger verification
-- [ ] Wire per-route circuit-breaker YAML settings into runtime thresholds
+- [x] Wire per-route circuit-breaker YAML settings into runtime thresholds
 - [ ] Make OTLP endpoint, environment, and sampling policy configurable
 - [ ] Expand direct unit-test coverage for `health`, `server`, `trace`, and `upstream`
 - [ ] API-key authentication

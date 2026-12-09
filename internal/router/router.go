@@ -30,6 +30,12 @@ var (
 	ErrInvalidPath   = errors.New("invalid route path")
 )
 
+const (
+	cbTimeout            = 10 * time.Second
+	cbMinRequestsToTrip  = 5
+	cbFailureRatioToTrip = 0.5
+)
+
 type ErrorResponse struct {
 	Error     string    `json:"error"`
 	Message   string    `json:"message"`
@@ -74,6 +80,25 @@ func NewRouter(
 	return r
 }
 
+func circuitBreakerConfig(route config.RouteConfig) *circuitbreaker.Config {
+	if !route.CircuitBreaker.Enabled {
+		return nil
+	}
+
+	maxRequests := route.CircuitBreaker.MaxRequests
+	if maxRequests <= 0 {
+		maxRequests = 1
+	}
+
+	return &circuitbreaker.Config{
+		Name:               route.ID,
+		MaxRequests:        uint32(maxRequests),
+		Timeout:            cbTimeout,
+		MinRequestsToTrip:  cbMinRequestsToTrip,
+		FailureRatioToTrip: cbFailureRatioToTrip,
+	}
+}
+
 func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 	newRoutes := make([]routeEntry, 0, len(routes))
 	registryRoutes := make([]upstream.RouteRegistration, 0, len(routes))
@@ -105,20 +130,14 @@ func (r *memoryRouter) LoadRoutes(routes []config.RouteConfig) error {
 			route.MatchType = "prefix"
 		}
 
-		cbConfig := circuitbreaker.Config{
-			Name:               route.ID,
-			MaxRequests:        1,
-			Timeout:            10 * time.Second,
-			MinRequestsToTrip:  5,
-			FailureRatioToTrip: 0.5,
-		}
+		cbConfig := circuitBreakerConfig(route)
 
 		upstreamProxies := make(map[string]http.Handler, len(route.Upstreams))
 
 		for _, u := range route.Upstreams {
 			revProxy, err := proxy.NewProxy(
 				u.URL,
-				&cbConfig,
+				cbConfig,
 				route.Retry,
 				r.registry,
 			)
